@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "render_tests/cartridge_flip.rs"]
 mod cartridge_flip;
+#[path = "render_tests/confirmations.rs"]
+mod confirmations;
 
 #[test]
 fn departing_platform_previews_keep_content_and_entities_until_the_slide_finishes() {
@@ -3401,19 +3403,29 @@ fn network_status_keeps_connection_actions_inside_the_viewport() {
             let mut scene = scene;
             for (i, (confirming, selected, label)) in [
                 (false, 1, "断开组网"),
-                (true, 0, "保留连接"),
-                (true, 1, "确认断开"),
+                (true, 0, "返回"),
+                (true, 1, "断开直连"),
                 (false, 0, "返回系统"),
             ]
             .into_iter()
             .enumerate()
             {
-                view.confirm_disconnect = confirming;
-                view.selected = selected;
+                view.disconnect_confirmation = confirming.then_some(selected);
+                if !confirming {
+                    view.selected = selected;
+                }
                 update(&mut scene, &view).unwrap();
                 let time = 1200 + i as u64 * 700;
                 paint_at(&mut app, &scene, time);
                 paint_at(&mut app, &scene, time + 600);
+                if confirming {
+                    let popup = scene.state.network_confirmation();
+                    assert_eq!(popup.selected(), selected);
+                    assert_eq!(popup.action(selected), label);
+                    assert_eq!(scene.state.selected(), Some(1));
+                    assert!(app.world.find_by_id("confirmation-card").is_some());
+                    continue;
+                }
                 let [fx, fy, fw, fh] = focus_rect(&app).unwrap();
                 assert!(fy >= 0 && fy + fh <= footer.y.to_int());
                 let target = app
@@ -3431,7 +3443,7 @@ fn network_status_keeps_connection_actions_inside_the_viewport() {
                     (fx..fx + fw).contains(&center),
                     "{size:?} {page:?} {label} did not receive focus"
                 );
-                assert_eq!(headline(&view) == "断开组网？", confirming);
+                assert!(app.world.find_by_id("confirmation-card").is_none());
             }
         }
     }
@@ -5332,14 +5344,17 @@ fn save_manager_keeps_the_current_actor_and_actions_within_each_viewport() {
                 for action in actions {
                     launcher.saves_input(action);
                 }
-                paint_at(&mut app, &scene, 1200 + step as u64 * 1000);
+                let start = 1200 + step as u64 * 1000;
+                for at in [start, start + 16, start + 360] {
+                    paint_at(&mut app, &scene, at);
+                }
                 if saves.tab() != howff_menu::saves::Tab::Session {
-                    let layout = if saves.modal() {
-                        deck::ActionLayout::SavesModal
-                    } else {
-                        deck::ActionLayout::SavesList
+                    let layout = match saves.dialog_page() {
+                        SavePage::Browse => deck::ActionLayout::SavesList,
+                        SavePage::Options => deck::ActionLayout::SavesOptions,
+                        _ => deck::ActionLayout::SavesModal,
                     };
-                    let rect = app
+                    let (action, rect) = app
                         .world
                         .query::<deck::ActionAnchor>()
                         .iter()
@@ -5347,7 +5362,7 @@ fn save_manager_keeps_the_current_actor_and_actions_within_each_viewport() {
                             (anchor.1 == layout
                                 && anchor.0 == saves.selected()
                                 && !mirui::ui::branch::is_effectively_hidden(&app.world, entity))
-                            .then(|| app.world.get::<ComputedRect>(entity).map(|r| r.0))
+                            .then(|| app.world.get::<ComputedRect>(entity).map(|r| (entity, r.0)))
                             .flatten()
                         })
                         .expect("active save action");
@@ -5367,12 +5382,24 @@ fn save_manager_keeps_the_current_actor_and_actions_within_each_viewport() {
                                 .flatten()
                         })
                         .expect("visible save actor");
-                    let anchor = app.world.get::<deck::ActionAnchor>(target).unwrap();
-                    assert_eq!(
-                        (anchor.0, anchor.1),
-                        (saves.selected(), layout),
-                        "{size:?} {step}"
-                    );
+                    assert_eq!(target, action, "{size:?} {step}");
+                    if step == 2 {
+                        capture_text_audit(&mut app, "save-confirm-actor", size);
+                        let right = (rect.x + rect.w).to_int() as usize;
+                        let top = rect.y.to_int() as usize;
+                        let frame = app.backend.framebuffer();
+                        let pixels = frame.read_pixels().unwrap();
+                        let width = usize::from(size[0]);
+                        assert!(
+                            (top - 14..top + 12).any(|y| {
+                                let offset = (y * width + right - 18) * 4;
+                                pixels.bytes()[offset..offset + 18 * 4]
+                                    .chunks_exact(4)
+                                    .any(|pixel| pixel[..3] == [255, 224, 170])
+                            }),
+                            "The actor must be rendered at the top of the focused button: {size:?}"
+                        );
+                    }
                 }
                 assert_eq!(saves.page() == SavePage::Browse, step != 2 && step != 4);
                 if let Ok(directory) = std::env::var("NEARBY_SAVE_CAPTURES") {
@@ -5397,6 +5424,207 @@ fn save_manager_keeps_the_current_actor_and_actions_within_each_viewport() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn screen_lock_reverses_the_same_pixel_aperture_after_the_latch_releases() {
+    use crate::launcher::power::{Key, Phase};
+
+    for size in [[480, 320], [640, 480]] {
+        let mut app = app(size);
+        let state = power(&app);
+        let root = app.spawn_root().bg_color(Color::rgb(33, 85, 143)).id();
+        app.compose(
+            root,
+            power::layer(state.clone(), Metrics::for_height(size[1])),
+        );
+        let key = Key::gamepad(305, crate::model::Action::Confirm);
+        let y = usize::from(size[1]) / 2;
+        let width = usize::from(size[0]);
+        let center = width / 2;
+        let pixel = |app: &mut TestApp, x: usize, y: usize| -> [u8; 4] {
+            let frame = app.backend.framebuffer();
+            let pixels = frame.read_pixels().unwrap();
+            let index = (y * width + x) * 4;
+            pixels.bytes()[index..index + 4].try_into().unwrap()
+        };
+        let paint = |app: &mut TestApp, now, name: &str| {
+            state.tick(now, false);
+            super::paint_at(app, now).unwrap();
+            capture_text_audit(app, name, size);
+        };
+        paint(&mut app, 100, "lock-00-awake");
+        state.toggle(100);
+        for at in (116..228).step_by(16) {
+            state.tick(at, false);
+        }
+        paint(&mut app, 228, "lock-01-iris");
+        for x in [2, width - 3] {
+            assert_eq!(pixel(&mut app, x, y), [12, 13, 15, 255]);
+        }
+        assert_eq!(pixel(&mut app, center, y), [33, 85, 143, 255]);
+        assert_eq!(pixel(&mut app, center, 1), [12, 13, 15, 255]);
+        let capture = |app: &mut TestApp| {
+            app.backend
+                .framebuffer()
+                .read_pixels()
+                .unwrap()
+                .bytes()
+                .to_vec()
+        };
+        let closing = capture(&mut app);
+        assert!(
+            closing
+                .chunks_exact(4)
+                .any(|rgb| rgb == [202, 131, 86, 255])
+        );
+        let dark = 1_108;
+        for at in (244..dark).step_by(16) {
+            state.tick(at, false);
+        }
+        paint(&mut app, dark, "lock-02-dark");
+        assert!(
+            capture(&mut app)
+                .chunks_exact(4)
+                .all(|rgb| rgb == [12, 13, 15, 255])
+        );
+        assert_eq!(state.phase(), Phase::Closing);
+        state.presented(dark);
+
+        let third_tap = dark + 155;
+        for (index, at) in [dark + 35, dark + 95, third_tap].into_iter().enumerate() {
+            state.edge(key, true, at);
+            state.edge(key, false, at + 10);
+            paint(&mut app, at + 16, &format!("lock-0{}-tap", index + 4));
+        }
+        assert_eq!(state.phase(), Phase::Unlocked);
+        let glyph = |app: &mut TestApp| {
+            let frame = app.backend.framebuffer();
+            let pixels = frame.read_pixels().unwrap();
+            pixels
+                .bytes()
+                .chunks_exact(4)
+                .enumerate()
+                .take(width * (y - 32))
+                .filter_map(|(index, rgb)| (rgb == [255, 156, 120, 255]).then_some(index))
+                .collect::<Vec<_>>()
+        };
+        let closed = glyph(&mut app);
+        let min = closed.iter().map(|index| index % width).min().unwrap();
+        let max = closed.iter().map(|index| index % width).max().unwrap();
+        assert_eq!(min + max + 1, width);
+        let latch = third_tap + 170;
+        let opening = latch + 240;
+        for at in (latch..opening).step_by(16) {
+            state.tick(at, false);
+            super::paint_at(&mut app, at).unwrap();
+        }
+        capture_text_audit(&mut app, "lock-07-latch-open", size);
+        assert_eq!(state.phase(), Phase::Unlatched);
+        assert_ne!(glyph(&mut app), closed);
+        paint(&mut app, opening, "lock-08-reopen");
+        assert_eq!(state.phase(), Phase::Opening);
+        assert_eq!(pixel(&mut app, center, y), [12, 13, 15, 255]);
+        for at in (opening + 16..opening + 112).step_by(16) {
+            state.tick(at, false);
+        }
+        paint(&mut app, opening + 112, "lock-09-iris-reverse");
+        assert_eq!(pixel(&mut app, center, y), [33, 85, 143, 255]);
+        assert_eq!(pixel(&mut app, 2, y), [12, 13, 15, 255]);
+        assert!(
+            capture(&mut app)
+                .chunks_exact(4)
+                .any(|rgb| rgb == [202, 131, 86, 255])
+        );
+        for at in (opening + 128..opening + 1_000).step_by(16) {
+            state.tick(at, false);
+        }
+        paint(&mut app, opening + 1_000, "lock-10-restored");
+        assert_eq!(state.phase(), Phase::Awake);
+        assert_eq!(pixel(&mut app, 1, y), [33, 85, 143, 255]);
+    }
+}
+
+#[test]
+fn charging_keeps_lit_navigation_and_uses_a_separate_locked_view() {
+    use crate::launcher::power::{Key, Phase};
+    use howff_platform::device::{Battery, Status};
+
+    for size in [[480, 320], [640, 480]] {
+        let mut app = app(size);
+        let mut current = view(Page::Games);
+        current.launcher.enabled = true;
+        let scene = draw(&mut app, &current).unwrap();
+        let power = power(&app);
+        let sample = |online| Status {
+            battery: Some(Battery {
+                percent: Some(68),
+                charging: online,
+            }),
+            external_power: Some(online),
+            ..Status::default()
+        };
+        let status = app
+            .world
+            .resource::<device_status::Runtime>()
+            .unwrap()
+            .0
+            .clone();
+        status.present("09:41".into(), sample(false));
+        power.supply(sample(false), 500);
+        paint_at(&mut app, &scene, 500);
+        status.present("09:41".into(), sample(true));
+        power.supply(sample(true), 510);
+        power.tick(760, false);
+        paint_at(&mut app, &scene, 760);
+        let glyph = device_status::PLUG_GLYPH.into();
+        let connector = app
+            .world
+            .query::<mirui::ui::widgets::Image>()
+            .iter()
+            .find(|(entity, image)| visible_in_tree(&app.world, *entity) && image.src == glyph)
+            .unwrap()
+            .0;
+        let rect = app.world.get::<ComputedRect>(connector).unwrap().0;
+        assert!(
+            rect.x > Fixed::from_int(i32::from(size[0]) * 3 / 4) && rect.y < Fixed::from_int(40)
+        );
+        assert!(!power.captures());
+        capture_text_audit(&mut app, "charging-ambient", size);
+        assert!(scene.state.launcher().enabled());
+        power.toggle(800);
+        let dark = 1_800;
+        for at in (816..=dark).step_by(16) {
+            power.tick(at, false);
+        }
+        paint_at(&mut app, &scene, dark);
+        assert_eq!(power.phase(), Phase::Closing);
+        power.presented(dark);
+        power.tick(dark + 320, false);
+        paint_at(&mut app, &scene, dark + 320);
+        assert_eq!(power.phase(), Phase::Charging);
+        assert_eq!(power.charging().percent, Some(68));
+        assert!(power.charging().segment.is_some());
+        assert!(app.world.query::<Text>().iter().any(|(entity, text)| {
+            visible_in_tree(&app.world, entity) && text.resolve(None) == "68%"
+        }));
+        capture_text_audit(&mut app, "charging-standby", size);
+        power.edge(Key::POWER, true, 2_220);
+        power.edge(Key::POWER, false, 2_230);
+        assert_eq!(power.taps(), 1);
+        assert_eq!(power.phase(), Phase::Unlocking);
+        power.tick(4_020, false);
+        assert_eq!(power.phase(), Phase::Charging);
+        power.supply(sample(false), 4_021);
+        assert_eq!(power.phase(), Phase::Off);
+        power.supply(sample(true), 4_240);
+        assert_eq!(power.phase(), Phase::Charging);
+        assert_eq!(power.taps(), 0);
+        power.tick(12_239, false);
+        assert_eq!(power.phase(), Phase::Charging);
+        power.tick(12_240, false);
+        assert_eq!(power.phase(), Phase::Off);
     }
 }
 
@@ -6305,6 +6533,7 @@ fn product_header_keeps_identity_and_context_inside_its_bounds() {
                         charging: true,
                     }),
                     wireless: howff_platform::device::Wireless::Connected,
+                    external_power: Some(true),
                 },
             );
             let mut current = view(page);
@@ -6580,7 +6809,7 @@ fn text_flow_multiline_summary_stays_above_management_rows() {
 }
 
 #[test]
-fn text_flow_save_facts_stack_wrapped_values_without_overlapping() {
+fn text_flow_save_facts_pair_wrapped_values_without_overlapping() {
     use crate::model::Action;
     for size in [[320, 240], [480, 320], [640, 480]] {
         let mut app = app(size);
@@ -6595,18 +6824,14 @@ fn text_flow_save_facts_stack_wrapped_values_without_overlapping() {
         let root = app.spawn_root().id();
         app.compose(
             root,
-            saves::facts(
-                state.clone(),
-                Metrics::for_height(size[1]),
-                crate::launcher::saves::FactContext::Panel,
-            ),
+            saves::panel_facts(state.clone(), Metrics::for_height(size[1])),
         );
         settle_text_flow(&mut app);
         let facts = state.facts();
         assert!(facts.len() >= 4);
         let mut bottom = Fixed::ZERO;
         let mut wrapped_height = Fixed::ZERO;
-        for fact in facts {
+        for pair in facts.chunks(2) {
             let find = |value: &str| {
                 let text = app
                     .world
@@ -6620,23 +6845,28 @@ fn text_flow_save_facts_stack_wrapped_values_without_overlapping() {
                     .0;
                 app.world.get::<ComputedRect>(text).unwrap().0
             };
-            let label = find(&fact.label);
-            let value = find(&fact.value);
-            assert!(
-                label.y >= bottom,
-                "{size:?}: {} {label:?} overlaps previous bottom {bottom:?}",
-                fact.label
-            );
-            assert_eq!(label.y, value.y);
-            assert!(label.x + label.w <= value.x);
-            assert!(value.x + value.w <= Fixed::from_int(i32::from(size[0])));
-            assert!(value.h >= Fixed::from_int(i32::from(style::BODY_SIZE)));
-            if fact.label == "当前核心" {
-                wrapped_height = value.h;
+            let mut right = Fixed::ZERO;
+            let mut row_bottom = bottom;
+            for fact in pair {
+                let label = find(&fact.label);
+                let value = find(&fact.value);
+                assert!(
+                    label.y >= bottom && label.x >= right,
+                    "{size:?}: {} {label:?} overlaps preceding facts",
+                    fact.label
+                );
+                assert_eq!(label.y, value.y);
+                assert!(label.x + label.w <= value.x);
+                assert!(value.x + value.w <= Fixed::from_int(i32::from(size[0])));
+                assert!(value.h >= Fixed::from_int(i32::from(style::TITLE_SIZE)));
+                if fact.label == "当前核心" {
+                    wrapped_height = value.h;
+                }
+                right = value.x + value.w;
+                row_bottom = row_bottom.max((label.y + label.h).max(value.y + value.h));
             }
-            bottom = (label.y + label.h).max(value.y + value.h);
+            bottom = row_bottom;
         }
-        assert!(bottom <= Fixed::from_int(i32::from(size[1])));
         fixture.document.as_mut().unwrap().core = "Snes9x".into();
         state.sync(Some(&fixture));
         settle_text_flow(&mut app);
@@ -6849,6 +7079,7 @@ fn device_status_updates_leave_navigation_and_content_entities_intact() {
                     charging: false,
                 }),
                 wireless: Wireless::Disconnected,
+                external_power: Some(false),
             },
         ),
         (
@@ -6860,6 +7091,7 @@ fn device_status_updates_leave_navigation_and_content_entities_intact() {
                     charging: true,
                 }),
                 wireless: Wireless::Connected,
+                external_power: Some(true),
             },
         ),
         ("00:01", "--", Status::default()),
@@ -8447,6 +8679,7 @@ fn retained_network_select_keeps_opening_frames_after_each_cold_frame() {
                             .unwrap();
                         let transform = app.world.get::<WidgetTransform>(node).unwrap().0;
                         assert!(transform.m00 < Fixed::ONE);
+                        assert_eq!((transform.m01, transform.m10), (Fixed::ZERO, Fixed::ZERO));
                     }
                     if opening == 3100 {
                         capture_text_audit(

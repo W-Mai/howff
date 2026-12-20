@@ -10,6 +10,7 @@ pub mod core_runtime;
 mod discovery;
 pub mod flow;
 pub mod game;
+pub mod game_overlay;
 pub mod handheld_link;
 pub mod handshake;
 pub mod home;

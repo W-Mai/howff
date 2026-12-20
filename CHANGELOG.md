@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-20
+
+- Open the in-game menu with FN+X to resume or exit. Single-player games also support saving and loading slots.
+- Show local game titles in room previews, multiplayer sessions and the in-game menu.
+- Resume verified automatic saves, keep the previous state and screenshot in Backups, and offer a fresh start. Show Continue for existing progress and keep the action label stable.
+- Put Saves second in game actions. Show automatic saves first, preview available screenshots and open arcade save lists without loading a game.
+- Create missing save directories for single-player games. Try device-registered arcade cores when optimized cores cannot load a game.
+- Lock with the power button and unlock with three presses of the same key. Dim the screen and reduce the CPU frequency limit while idle. Configure the standby delay after screen-off.
+- Show charging status and on-screen volume and brightness controls. Hold the volume keys to adjust continuously or hold FN with them for brightness.
+- Keep the underlying menu and focus in place during animated confirmations. Animate the Select panel when reopening an active direct connection.
+
 ## [0.18.0] - 2026-11-21
 
 - Open and reopen the Select panel with smoother animation. The connected room remains available when reopening the panel.

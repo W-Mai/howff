@@ -19,6 +19,7 @@ pub(crate) mod shelf;
 mod store;
 pub(crate) use index::portable_key;
 pub use index::{Index, IndexJob, SearchJob, SearchResult};
+pub(crate) use store::cached_artwork;
 
 #[cfg(test)]
 pub(crate) mod interleavings;
@@ -468,7 +469,27 @@ impl Entry {
                 self.path.to_string_lossy().into(),
             ],
         )
+        .map(|context| context.with_title(self.name(), ""))
     }
+}
+
+/// Direct game-menu launches have no selected catalog entry.
+pub fn menu_context(frontend: &str, args: &[String]) -> Result<Context> {
+    let context = context::parse(frontend, args)?;
+    let path = &context.game_path;
+    let title = [IndexJob::local, IndexJob::launcher]
+        .into_iter()
+        .find_map(|job| {
+            let index = job().ok()?.cached()?;
+            Some(index.entry(path)?.name().to_owned())
+        })
+        .or_else(|| {
+            let roots = crate::platform::content::roots().ok()?;
+            crate::platform::content::metadata(path.parent()?, &roots)
+                .remove(path)
+                .map(|m| m.name)
+        });
+    Ok(context.with_title(title.as_deref().unwrap_or_default(), ""))
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]

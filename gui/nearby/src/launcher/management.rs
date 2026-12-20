@@ -250,13 +250,92 @@ impl Manager {
             Page::Version => "版本信息",
             Page::Startup => "启动方式",
             Page::Home => "开机首页",
-            Page::Confirm => "确认",
+            Page::Confirm => return self.confirmation_title(),
             Page::Diagnostics => "设备诊断",
             Page::Packages => "选择安装包",
             Page::Update | Page::Progress => "安装更新",
             Page::Detail => "详细信息",
         }
         .into()
+    }
+    fn confirmation_title(&self) -> String {
+        match self.confirmation {
+            Some(Operation::Forget { .. }) => "移除好友",
+            Some(Operation::SetHome { .. }) => "设为开机首页",
+            Some(Operation::Install { .. }) => "安装更新",
+            _ => "确认",
+        }
+        .into()
+    }
+    #[observe]
+    pub fn panel_heading(&self) -> String {
+        let _ = self.revision;
+        if self.page != Page::Confirm {
+            return self.snapshot_title();
+        }
+        if matches!(self.confirmation, Some(Operation::Forget { .. })) {
+            "设备与好友".into()
+        } else {
+            "应用".into()
+        }
+    }
+    pub fn confirmation_snapshot(&self) -> Option<super::confirmation::Snapshot> {
+        use super::confirmation::{Copy, Kind, Snapshot, Symbol};
+        if !self.shown || self.page != Page::Confirm {
+            return None;
+        }
+        let view = self.view.as_ref()?;
+        let (item, detail, symbol, danger) = match self.confirmation.as_ref()? {
+            Operation::Forget { id } => (
+                view.friends
+                    .iter()
+                    .find(|friend| &friend.id == id)
+                    .map(|friend| friend.name.clone())
+                    .unwrap_or_default(),
+                String::new(),
+                Symbol::Friend,
+                true,
+            ),
+            Operation::SetHome { home } => (
+                if *home == Home::Howff {
+                    howff_menu::brand::NAME.into()
+                } else {
+                    "原系统游戏列表".into()
+                },
+                String::new(),
+                Symbol::Home,
+                false,
+            ),
+            Operation::Install { .. } => (
+                format!(
+                    "{} {}",
+                    howff_menu::brand::NAME,
+                    view.update.as_ref()?.version
+                ),
+                format!("当前版本 {}", view.version),
+                Symbol::Update,
+                false,
+            ),
+            _ => return None,
+        };
+        Some(Snapshot {
+            kind: Kind::Management,
+            copy: Copy {
+                title: self.confirmation_title(),
+                item,
+                detail,
+                impact: self.snapshot_summary(),
+                danger,
+                symbol,
+                ..Default::default()
+            },
+            actions: self
+                .rows_cache
+                .iter()
+                .map(|row| row.title.clone())
+                .collect(),
+            selected: self.selected,
+        })
     }
     pub fn snapshot_summary(&self) -> String {
         let _ = self.revision;
@@ -283,7 +362,7 @@ impl Manager {
                 .unwrap_or_default(),
             Page::Startup => view.origin.clone(),
             Page::Confirm => match self.confirmation {
-                Some(Operation::Forget { .. }) => "移除后，下次加入时重新确认".into(),
+                Some(Operation::Forget { .. }) => "下次连接时需要重新确认。".into(),
                 Some(Operation::SetHome { home }) => format!(
                     "开机进入{}",
                     if home == Home::Howff {
@@ -374,7 +453,7 @@ impl Manager {
             ],
             Page::Confirm => vec![
                 row("cancel", "返回", "", true),
-                row("accept", "确认", "", idle),
+                row("accept", self.confirmation_title(), "", idle),
             ],
             Page::Diagnostics => view
                 .facts
@@ -819,11 +898,6 @@ impl ManagerHandle {
         self.snapshot_notice()
     }
 
-    pub fn title(&self) -> String {
-        self.revision();
-        self.page();
-        self.snapshot_title()
-    }
     pub fn summary(&self) -> String {
         self.revision();
         self.page();

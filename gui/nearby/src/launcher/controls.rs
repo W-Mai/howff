@@ -9,6 +9,12 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    #[cfg(target_os = "linux")]
+    pub fn suppress(&mut self) {
+        for (_, action, _) in &mut self.held {
+            *action = None;
+        }
+    }
     pub fn reset(&mut self, pressed: impl Iterator<Item = u16>) {
         self.held = pressed.map(|code| (code, None, 0)).collect();
     }

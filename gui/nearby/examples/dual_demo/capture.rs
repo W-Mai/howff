@@ -22,7 +22,7 @@ pub struct Export {
     pub definitions: Vec<Value>,
     definition_keys: BTreeMap<String, usize>,
     fonts: Vec<Font>,
-    textures: usize,
+    textures: Vec<(u16, u16)>,
 }
 
 impl ResourceResolver for Export {
@@ -42,9 +42,17 @@ impl ResourceResolver for Export {
         ResourceRef::Index(index as u32)
     }
 
-    fn resolve_texture(&mut self, _: &Texture<'_>) -> ResourceRef {
-        let index = self.textures;
-        self.textures += 1;
+    fn resolve_texture(&mut self, texture: &Texture<'_>) -> ResourceRef {
+        if texture.width() == 1
+            && texture.height() == 1
+            && texture
+                .read_pixels()
+                .is_ok_and(|pixels| pixels.bytes() == [0, 0, 0, 0])
+        {
+            return ResourceRef::Token("transparent".into());
+        }
+        let index = self.textures.len();
+        self.textures.push((texture.width(), texture.height()));
         ResourceRef::Token(format!("screen-{index}").into())
     }
 }
@@ -201,7 +209,7 @@ impl Export {
     }
 
     pub fn capture(&mut self, app: &SoftwareApp, screens: bool) -> Result<Value, String> {
-        self.textures = 0;
+        self.textures.clear();
         let mut scene = Scene::new();
         let clips = {
             let mut recorder = Recorder {
@@ -217,17 +225,58 @@ impl Export {
             .map_err(|error| format!("Scene capture: {error:?}"))?;
             recorder.clips
         };
-        if self.textures != if screens { 2 } else { 0 } {
+        if self.textures.len() != if screens { 2 } else { 0 } {
             return Err(format!(
-                "Unexpected raster content in scene: {} textures",
+                "Unexpected raster content in scene: {:?}",
                 self.textures
             ));
         }
         let mut nodes = Vec::new();
         for (op, clip) in scene.ops.iter().zip(clips) {
-            let mut node = self.node(op)?;
-            node["clip"] = rect(clip);
-            nodes.push(node);
+            if matches!(op, SceneOp::Blit { texture: ResourceRef::Token(token), .. } if token.as_ref() == "transparent")
+            {
+                continue;
+            }
+            if let SceneOp::PosedGlyphRun {
+                font: ResourceRef::Index(index),
+                ppem,
+                pos,
+                transform,
+                color: ink,
+                opa,
+                glyphs,
+            } = op
+            {
+                let font = self.fonts[*index as usize].clone();
+                for (glyph, frame) in glyphs.glyphs().iter().zip(glyphs.frames()) {
+                    let shape = self.glyph(&font, glyph.glyph_id(), *ppem)?;
+                    let fixed = |v| Fixed::from_ratio(v, 256);
+                    let (x, y) = (fixed(frame.unit_tangent.x), fixed(frame.unit_tangent.y));
+                    let pose = Transform {
+                        m00: x,
+                        m10: y,
+                        m01: -y,
+                        m11: x,
+                        tx: pos.x + fixed(frame.local_origin.x),
+                        ty: pos.y + fixed(frame.local_origin.y),
+                    };
+                    let scale = Fixed::from(shape["scale"].as_f64().unwrap() as f32);
+                    let bearing = Transform::translate(
+                        Fixed::from(shape["x"].as_f64().unwrap() as f32),
+                        Fixed::from(shape["y"].as_f64().unwrap() as f32),
+                    );
+                    nodes.push(json!({
+                        "tag": "use", "ref": shape["ref"],
+                        "transform": matrix(transform.compose(&pose).compose(&bearing).compose(&Transform::scale(scale, scale))),
+                        "fill": color(*ink), "opacity": f32::from(*opa) * f32::from(ink.a) / (255.0 * 255.0),
+                        "clip": rect(clip),
+                    }));
+                }
+            } else {
+                let mut node = self.node(op)?;
+                node["clip"] = rect(clip);
+                nodes.push(node);
+            }
         }
         Ok(json!(nodes))
     }

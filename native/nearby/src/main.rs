@@ -88,6 +88,23 @@ fn run(args: &[String]) -> Result<i32> {
             howff::launch::finish(&args[1])?;
             Ok(0)
         }
+        Some("launch-end") if args.len() == 3 => {
+            howff::launch::finish_run(&args[1], args[2] == "0")?;
+            Ok(0)
+        }
+        Some("guard-game-save")
+            if args.len() == 4 && matches!(args[2].as_str(), "save" | "load") =>
+        {
+            howff::game_overlay::guard_save(&args[1], args[2] == "load", args[3].parse()?)?;
+            Ok(0)
+        }
+        Some("run-game-overlay")
+            if args.len() >= 5
+                && matches!(args[1].as_str(), "solo" | "paired")
+                && args[3] == "--" =>
+        {
+            howff::game_overlay::run(Path::new(&args[2]), args[1] == "paired", &args[4..])
+        }
         Some("launcher-open") if args.len() == 2 => {
             howff::home::open_launcher(args[1].parse()?)?;
             Ok(0)
@@ -201,7 +218,7 @@ fn run(args: &[String]) -> Result<i32> {
             menu::log(
                 json!({"phase":"context","started_at":howff::system::wall_time(),"frontend":frontend,"argv":&args[offset..]}),
             )?;
-            let context = match context::parse(&frontend, &args[offset..]) {
+            let context = match howff::catalog::menu_context(&frontend, &args[offset..]) {
                 Ok(context) => {
                     menu::log(json!({"phase":"context_verified"}))?;
                     Some(context)

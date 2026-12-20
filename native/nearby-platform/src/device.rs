@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 pub struct Status {
     pub battery: Option<Battery>,
     pub wireless: Wireless,
+    pub external_power: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +38,28 @@ impl LinuxStatus {
         Status {
             battery: self.battery(),
             wireless: self.wireless(),
+            external_power: self.external_power(),
         }
+    }
+
+    /// An online supply can remain connected after the battery stops charging.
+    pub fn external_power(&self) -> Option<bool> {
+        let mut offline = None;
+        for supply in fs::read_dir(self.root.join("sys/class/power_supply"))
+            .ok()?
+            .flatten()
+        {
+            let path = supply.path();
+            if read(&path.join("scope")).as_deref() == Some("Device") {
+                continue;
+            }
+            match read(&path.join("online")).as_deref() {
+                Some("1") => return Some(true),
+                Some("0") => offline = Some(false),
+                _ => (),
+            }
+        }
+        offline
     }
 
     fn battery(&self) -> Option<Battery> {
@@ -129,8 +151,16 @@ mod tests {
                     charging: true
                 }),
                 wireless: Wireless::Disconnected,
+                external_power: None,
             }
         );
+        write("sys/class/power_supply/ac/online", "1");
+        write("sys/class/power_supply/battery/status", "Full");
+        assert_eq!(source.external_power(), Some(true));
+        assert!(!source.read().battery.unwrap().charging);
+        write("sys/class/power_supply/ac/online", "0");
+        assert_eq!(source.external_power(), Some(false));
+        fs::remove_file(root.join("sys/class/power_supply/ac/online")).unwrap();
         write("sys/class/net/wlan0/carrier", "1");
         assert_eq!(source.read().wireless, Wireless::Connected);
         write("sys/class/power_supply/battery/capacity", "255");

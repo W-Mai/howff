@@ -27,9 +27,12 @@ mod copy;
 mod deck;
 mod deferred;
 pub(crate) mod device_status;
+mod dialog;
 mod discovery;
 mod focus_surface;
 mod font;
+#[cfg(target_os = "linux")]
+pub(crate) mod ingame;
 mod keyboard;
 mod launcher;
 mod library;
@@ -41,6 +44,8 @@ mod modal;
 pub(crate) mod motion;
 mod pages;
 mod pixel;
+#[cfg(any(target_os = "linux", test))]
+mod power;
 mod reading;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod response;
@@ -89,6 +94,8 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> Result
     app.with_widget(cartridge::seat::view());
     app.with_widget(cartridge::contacts::view());
     app.with_widget(consoles::console_icon::view());
+    #[cfg(any(target_os = "linux", test))]
+    app.with_widget(power::aperture::view());
     app.with_widget(consoles::console_preview::view());
     app.with_widget(lists::listing_shadow::view());
     app.with_widget(focus_surface::edge::view());
@@ -118,6 +125,13 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> Result
         .add_model(device_status::DeviceStatus::default())
         .finish();
     app.add_resource(device_status::Runtime(device_status));
+    #[cfg(any(target_os = "linux", test))]
+    {
+        let power_model = app
+            .add_model(crate::launcher::power::Power::default())
+            .finish();
+        app.add_resource(power::Runtime(power_model));
+    }
     let input_launcher = app
         .world
         .resource::<state::DisplayRuntime>()
@@ -140,16 +154,28 @@ pub struct Scene {
 }
 
 impl Scene {
+    fn active_display(&self) -> &DisplayHandle {
+        if !self.deck.enabled() {
+            return &self.state;
+        }
+        match self.deck.layer() {
+            deck::Layer::Shelf => &self.shelf,
+            deck::Layer::Catalog => &self.catalog,
+            deck::Layer::Room => &self.room,
+            deck::Layer::Actions => &self.state,
+        }
+    }
+
     #[cfg(any(target_os = "linux", test))]
     pub fn navigation_intent(&self, backward: bool) {
+        let display = self.active_display();
+        if display.confirming_disconnect() {
+            return;
+        }
         if backward {
-            self.state.navigate_back();
-            self.catalog.navigate_back();
-            self.room.navigate_back();
+            display.navigate_back();
         } else {
-            self.state.navigate_forward();
-            self.catalog.navigate_forward();
-            self.room.navigate_forward();
+            display.navigate_forward();
         }
     }
 
@@ -159,17 +185,9 @@ impl Scene {
     }
 
     pub fn press(&self, now: u64) {
-        self.state.press(now);
-        if self.deck.enabled() {
-            let active = match self.deck.layer() {
-                deck::Layer::Shelf => Some(&self.shelf),
-                deck::Layer::Catalog => Some(&self.catalog),
-                deck::Layer::Room => Some(&self.room),
-                deck::Layer::Actions => None,
-            };
-            if let Some(active) = active {
-                active.press(now);
-            }
+        let display = self.active_display();
+        if !display.confirming_disconnect() {
+            display.press(now);
         }
     }
 }
@@ -276,8 +294,32 @@ pub fn build<B: Surface, F: RendererFactory<B>>(
             root,
             composition::shell(state.clone(), metrics, view.launcher.enabled),
         );
+        let room_display = if view.launcher.enabled {
+            &scene.room
+        } else {
+            &scene.state
+        };
+        app.compose(
+            root,
+            dialog::overlay(room_display.network_confirmation(), metrics),
+        );
+        #[cfg(any(target_os = "linux", test))]
+        if view.launcher.enabled {
+            app.compose(root, power::layer(power(app), metrics));
+        }
     }
     Ok(scene)
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn power<B: Surface, F: RendererFactory<B>>(
+    app: &App<B, F>,
+) -> crate::launcher::power::PowerHandle {
+    app.world
+        .resource::<power::Runtime>()
+        .expect("Power model is installed")
+        .0
+        .clone()
 }
 
 #[compose]
@@ -350,7 +392,9 @@ pub fn tick<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> Result<()
     } else {
         static_snapshot::after_tick(app);
         suspension::after_tick(app);
-        modal::after_tick(app)
+        modal::after_tick(app)?;
+        material::finish_room_mount(&app.world);
+        Ok(())
     }
 }
 

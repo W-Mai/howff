@@ -1,7 +1,7 @@
 {
   "product": "howff",
   "schema": 1,
-  "version": "0.18.0",
+  "version": "0.19.0",
   "profile": "arkos4clone-4.4.189-rtl8188eu",
   "kernel_sha256": "73a123c06c67c002605bef637ef458aa43448a501c48ce27756f16e846d57f7a",
   "gui_version": "0.56.0",
@@ -49,199 +49,234 @@
       "mode": 420
     },
     {
+      "name": "assets/retroarch/retroarch",
+      "sha256": "0abef3f31a5e592bc382639382da21219a6dbb0bb5ccef655026f8532bbb2925",
+      "size": 16443152,
+      "offset": 3047583,
+      "mode": 493
+    },
+    {
+      "name": "assets/retroarch/retroarch-build.json",
+      "sha256": "e715fba4273184297afaee19d23022f960ca59217173cc2410bbb58d8bb3281f",
+      "size": 360,
+      "offset": 19490735,
+      "mode": 420
+    },
+    {
+      "name": "assets/retroarch/retroarch32",
+      "sha256": "2f0a714e3530bd7bdf00e02cbc3b0e237d740b4bedfb870754a571651f380609",
+      "size": 16334452,
+      "offset": 19491095,
+      "mode": 493
+    },
+    {
+      "name": "assets/retroarch/retroarch32-build.json",
+      "sha256": "81c1d42d4009c0c7a12176b80980d41050563618d61cf4ce731193dcced1f427",
+      "size": 362,
+      "offset": 35825547,
+      "mode": 420
+    },
+    {
       "name": "assets/wpa_supplicant",
       "sha256": "a874e1df5c862972d3c3220d38a69d043830b10122e23f49462c1d84597b301e",
       "size": 1743784,
-      "offset": 3047583,
+      "offset": 35825909,
       "mode": 493
     },
     {
       "name": "compat/arm64/libgcc_s.so.1",
       "sha256": "3f81f337c558b6a08924b05dc73b5fcc117d39c11ba306a49f1f973b960adc2c",
       "size": 129480,
-      "offset": 4791367,
+      "offset": 37569693,
       "mode": 420
     },
     {
       "name": "compat/arm64/libstdc++.so.6",
       "sha256": "c116f7a27884c399ed3ab89eed9c0150a8f09ed5990b5a36d2c18ac14c0a3d66",
       "size": 2600552,
-      "offset": 4920847,
+      "offset": 37699173,
       "mode": 420
     },
     {
       "name": "compat/arm64/source.json",
       "sha256": "137f6da3a50ffcff389b61132f963a5049f15c140a148bda7389dd4de781d894",
       "size": 2681,
-      "offset": 7521399,
+      "offset": 40299725,
       "mode": 420
     },
     {
       "name": "core-inspect-build.json",
       "sha256": "0c36a79f454d4b60e187234258e35eb26467e61e6a5665d9ff031bcfd3844d98",
       "size": 2275,
-      "offset": 7524080,
+      "offset": 40302406,
       "mode": 420
     },
     {
       "name": "core-inspect32",
       "sha256": "93d4ebbbe88642c04bd4b0cbf8168d24a3265dccbb7d8bf3c5709f504fb3529c",
       "size": 6768,
-      "offset": 7526355,
+      "offset": 40304681,
       "mode": 493
     },
     {
       "name": "core-inspect64",
       "sha256": "eff8d3b31f8a32a94cc697c48efd05e4364375ca7c03d1f8ef7afb3fcf2373c0",
       "size": 9016,
-      "offset": 7533123,
+      "offset": 40311449,
       "mode": 493
     },
     {
       "name": "core-probe-build.json",
       "sha256": "58a388725d7b8b89b9c5a57a120ed52e89195a13083a77f29485d3ec4d9dcc7e",
       "size": 1725,
-      "offset": 7542139,
+      "offset": 40320465,
       "mode": 420
     },
     {
       "name": "core-probe64",
       "sha256": "c2ba9413b9df23b3d5e8e769f78102646e7d62c942919fc1fb099133b90d14ef",
       "size": 13336,
-      "offset": 7543864,
+      "offset": 40322190,
       "mode": 493
     },
     {
       "name": "cores/nestopia_nearby_libretro.so",
       "sha256": "2c276c3338e7df8105213f7c2008a8e2a0cd307a89f40f19fbde05fc2c84f430",
       "size": 5272832,
-      "offset": 7557200,
+      "offset": 40335526,
       "mode": 420
     },
     {
       "name": "cores/owned-core-build.json",
       "sha256": "d11aae219cff2b035edf127985b8155828ba135507a2dd4c52846b0b9dc88e0d",
       "size": 2702,
-      "offset": 12830032,
+      "offset": 45608358,
       "mode": 420
     },
     {
       "name": "font/OFL.txt",
       "sha256": "6b3abf023bf86aeabb68e66894d194cd9760aea0ddf479bf42464093e40f69f8",
       "size": 18641,
-      "offset": 12832734,
+      "offset": 45611060,
       "mode": 420
     },
     {
       "name": "font/font-source.json",
       "sha256": "3d2361ea6b3be5beb0eab26f71933c2f73eace8a91783e4b68cf358990ef4051",
       "size": 1311,
-      "offset": 12851375,
+      "offset": 45629701,
       "mode": 420
     },
     {
       "name": "howff-gui",
-      "sha256": "dff4aefa57284ed98db5390a0b54745de46a472ac8d6145a0181076200f65477",
-      "size": 31263736,
-      "offset": 12852686,
+      "sha256": "76298d31e79b7ce63edaf4b8556d347250500721baba1d1bca326a2b6d696075",
+      "size": 31863208,
+      "offset": 45631012,
       "mode": 493
     },
     {
       "name": "howff-gui-build.json",
-      "sha256": "98ad9d46e70329ff2d6d35bb4afb0d12f2e75cc8b81690d3d0d4c5d07ee507d1",
+      "sha256": "5ea4c6f3613d00b9c9eef1fba089872e3f7e7bbb71ecf76f5de354745a079480",
       "size": 772,
-      "offset": 44116422,
+      "offset": 77494220,
       "mode": 420
     },
     {
       "name": "licenses/NOTICE.txt",
       "sha256": "f9dd8977c714c32a682cd27c633a3a9a36ccdfc63b9cd10a26983ab00752b27b",
       "size": 10116,
-      "offset": 44117194,
+      "offset": 77494992,
       "mode": 420
     },
     {
       "name": "licenses/core-probe-ABI-LICENSE.txt",
       "sha256": "33fde21f1c1da14841c616e1d668435965efea826626a8cfe1f85968d7b9fbb9",
       "size": 1067,
-      "offset": 44127310,
+      "offset": 77505108,
       "mode": 420
     },
     {
       "name": "licenses/driver-COPYING.txt",
       "sha256": "af8067302947c01fd9eee72befa54c7e3ef8a48fecde7fd71277f2290b2bf0f7",
       "size": 18693,
-      "offset": 44128377,
+      "offset": 77506175,
       "mode": 420
     },
     {
       "name": "licenses/gcc-runtime-COPYING.txt",
       "sha256": "6e5031de1c9c6a678cad8d05046ae6d43f6131c72bf97506a15ac930b6b44988",
       "size": 38536,
-      "offset": 44147070,
+      "offset": 77524868,
       "mode": 420
     },
     {
       "name": "licenses/nestopia-COPYING.txt",
       "sha256": "df84246204e3c54cd24aebbc23714235f5fc41d754d53b65444a2afbf070130f",
       "size": 15122,
-      "offset": 44185606,
+      "offset": 77563404,
       "mode": 420
     },
     {
       "name": "licenses/netplay-compression-COPYING.txt",
       "sha256": "d3891b7bea9affc9738fcedf0d2cac581f743092f35d5fe5c3de65eecd28cec1",
       "size": 2444,
-      "offset": 44200728,
+      "offset": 77578526,
       "mode": 420
     },
     {
       "name": "licenses/pinyin-LICENSE.txt",
       "sha256": "dbee1336f5286b3b26fb6b4a71ab1e8d89f80b4073d9c8d2b2b33c06abc3bcbe",
       "size": 1077,
-      "offset": 44203172,
+      "offset": 77580970,
+      "mode": 420
+    },
+    {
+      "name": "licenses/retroarch-COPYING.txt",
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+      "size": 35147,
+      "offset": 77582047,
       "mode": 420
     },
     {
       "name": "licenses/ring-LICENSE.txt",
       "sha256": "5fb6716f68e863ec2fdacbe3aa1d0f16e84e5f29e1ab96182f2b62383a2cef4c",
       "size": 16104,
-      "offset": 44204249,
+      "offset": 77617194,
       "mode": 420
     },
     {
       "name": "licenses/wpa-COPYING.txt",
       "sha256": "b878788aa037728ade1983e7a6c9b425ab077382cc1dc5b48f7bb3771c4aa5c3",
       "size": 1866,
-      "offset": 44220353,
+      "offset": 77633298,
       "mode": 420
     },
     {
       "name": "plugins/arkos-platform/howff-platform-plugin",
-      "sha256": "2b53753310365fc50e34a789367a5590a475596e87e519d2a1b68ff2a96a310e",
-      "size": 836328,
-      "offset": 44222219,
+      "sha256": "f14a1bbd675298f5f87a5aaa0381aff02c501f27386c223083639453827344c9",
+      "size": 840904,
+      "offset": 77635164,
       "mode": 493
     },
     {
       "name": "plugins/arkos-platform/plugin.json",
-      "sha256": "6ef1cd797d781a3a92988448b6bbee78690365ee7074ede67a52bcd436d168a6",
+      "sha256": "cfa7ac112717d8840ca90ef8fb26a19057f28c6678b10156b54521f8e6c29d4d",
       "size": 444,
-      "offset": 45058547,
+      "offset": 78476068,
       "mode": 420
     },
     {
       "name": "plugins/arkos-platform/trust-key.bin",
       "sha256": "5d5ed8e88164e912c3e1f9f5c7ae3b2e73abf963ced5888efe6187ccc9a2a36e",
       "size": 32,
-      "offset": 45058991,
+      "offset": 78476512,
       "mode": 420
     },
     {
       "name": "release-sources.json",
-      "sha256": "0830fc0022c27597141fbfb95c2202a51286f34256d8c3a5c6d9622d9622c2d3",
-      "size": 8731,
-      "offset": 45059023,
+      "sha256": "b7db12ff1627a4a9b59dca31a9da3489846f73f4847a0e8f77cd656531dd5610",
+      "size": 9551,
+      "offset": 78476544,
       "mode": 420
     }
   ]

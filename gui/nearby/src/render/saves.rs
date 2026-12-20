@@ -1,4 +1,5 @@
 use super::deferred::Pane;
+use super::dialog::{ACTION_HEIGHT, button as decision_button, heading as dialog_heading};
 use super::focus_surface::{
     Cue::{Card, Row as RowCue},
     focus_shadow,
@@ -6,10 +7,10 @@ use super::focus_surface::{
 use super::{
     deck::{ActionAnchor, ActionLayout},
     style::*,
-    widgets::{control_key, control_label, shadow, text_block},
+    widgets::{control_key, control_label, text_block},
 };
-use crate::launcher::saves::FactContext as Facts;
-use crate::launcher::saves::{Manager, Page};
+use crate::launcher::confirmation::Symbol;
+use crate::launcher::saves::{FactContext, Manager, Page};
 use howff_menu::saves::Tab;
 use mirui::prelude::*;
 use mirui::ui::widgets::page_view::{CreatePage, PageView};
@@ -17,17 +18,6 @@ use mirui::ui::widgets::{
     Image, Text,
     TextAlign::{Center, Start},
 };
-
-fn fact_values(
-    state: &crate::launcher::saves::ManagerHandle,
-    context: Facts,
-) -> Vec<howff_menu::details::Fact> {
-    if context == Facts::Preview {
-        state.preview_facts()
-    } else {
-        state.facts()
-    }
-}
 
 #[compose]
 pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
@@ -54,22 +44,15 @@ fn create_panel(
 
 #[compose]
 pub(super) fn panel_contents(state: model!(Manager), metrics: Metrics) -> Entity {
-    let modal_layout = ActionLayout::SavesModal;
     let list_layout = ActionLayout::SavesList;
-    let preview_facts = Facts::Preview;
-    let panel_facts = Facts::Panel;
+    let session_section = ReadingSection::Session;
     let identity = state.clone();
     let status = state.clone();
     let notice = state.clone();
-    let failure = state.clone();
     ui! {
         Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: metrics.gap) {
-            text_block (${ identity.identity() }, SECONDARY, BODY_SIZE, Start, 0, 1)
-            Row (height: 24, shrink: 0.0, column_gap: metrics.gap) {
-                walk 0_usize..3 with index {
-                    tab (state, index, metrics)
-                }
-            }
+            text_block (${ identity.identity() }, FOREGROUND, TITLE_SIZE, Start, 0, 1)
+            tabs (state, metrics)
             if ${
                 state.copying().is_none() && !state.busy() && !state.modal()
                     && !state.status().is_empty()
@@ -120,7 +103,7 @@ pub(super) fn panel_contents(state: model!(Manager), metrics: Metrics) -> Entity
                     ) {
                         if ${ state.tab() == Tab::Session } {
                             Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: metrics.gap) {
-                                reading (state, metrics, false)
+                                reading (state, metrics, session_section)
                                 View (height: 2, width: 2) [
                                     ActionAnchor(0, ActionLayout::SavesList),
                                 ]
@@ -144,98 +127,11 @@ pub(super) fn panel_contents(state: model!(Manager), metrics: Metrics) -> Entity
                                     );
                             }
                             Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: metrics.gap) {
-                                preview (state, metrics)
-                                facts (state, metrics, preview_facts)
-                            }
-                        }
-                    }
-                    if ${ state.modal() } {
-                        Column (
-                            position: Position::Absolute,
-                            left: 0,
-                            top: 0,
-                            width: Dimension::percent(100),
-                            height: Dimension::percent(100),
-                            bg_color: Color::rgba(7, 16, 12, 180),
-                            padding: Padding::all(metrics.gap),
-                            justify: JustifyContent::Center
-                        ) {
-                            Column (
-                                grow: 1.0,
-                                min_width: 0,
-                                min_height: 0,
-                                padding: Padding::all(metrics.gap),
-                                row_gap: metrics.gap,
-                                bg_color: BACKGROUND,
-                                border_width: 2,
-                                border_color: DIVIDER,
-                                clip_children: true
-                            ) {
-                                if ${ state.page() == Page::Options } {
-                                    Column (
-                                        grow: 1.0,
-                                        min_width: 0,
-                                        min_height: 0,
-                                        row_gap: metrics.gap
-                                    ) {
-                                        walk ${ state.window() } with index by index {
-                                            row (state, index, metrics, modal_layout, false)
-                                        }
-                                    } on SizeChanged {
-                                        state
-                                            .modal_viewport(
-                                                event.new.height + Fixed::from_int(metrics.gap),
-                                                metrics.save_row_extent(),
-                                            );
-                                    }
-                                } else {
-                                    Column (
-                                        grow: 1.0,
-                                        min_width: 0,
-                                        min_height: 0,
-                                        row_gap: metrics.gap
-                                    ) {
-                                        if ${ state.page() == Page::Room } {
-                                            text_block (
-                                                "退出房间后可管理单机存档",
-                                                FOREGROUND,
-                                                TITLE_SIZE,
-                                                Start,
-                                                0,
-                                                3
-                                            )
-                                        }
-                                        if ${ state.page() == Page::Failure } {
-                                            text_block (
-                                                ${ failure.status() },
-                                                WARNING,
-                                                BODY_SIZE,
-                                                Start,
-                                                0,
-                                                4
-                                            )
-                                        }
-                                        Column (grow: 1.0, min_height: 0, min_width: 0) {
-                                            if ${ state.page() == Page::Location } {
-                                                reading (state, metrics, true)
-                                            } else {
-                                                facts (state, metrics, panel_facts)
-                                            }
-                                        }
-                                        Row (
-                                            height: metrics.save_row_height(),
-                                            min_width: 0,
-                                            shrink: 0.0,
-                                            column_gap: metrics.gap
-                                        ) {
-                                            walk ${ 0_usize..state.count() } with index by index {
-                                                row (state, index, metrics, modal_layout, true)
-                                            }
-                                        }
-                                    }
+                                preview (state)
+                                if ${ !state.preview_time().is_empty() } {
+                                    text_block (${ state.preview_time() }, FOREGROUND, TITLE_SIZE, Center, 0, 1)
                                 }
                             }
-                            shadow (metrics)
                         }
                     }
                 }
@@ -243,6 +139,56 @@ pub(super) fn panel_contents(state: model!(Manager), metrics: Metrics) -> Entity
         }
     }
 }
+
+#[compose]
+pub(super) fn dialog(state: model!(Manager), metrics: Metrics) -> Entity {
+    let motion = super::material::PanelMotion::save_dialog(state.clone());
+    let options = ActionLayout::SavesOptions;
+    let location = ActionLayout::SavesModal;
+    let location_section = ReadingSection::Location;
+    let icon = Symbol::Save;
+    let (width, inset) = if metrics.compact {
+        (386, 11)
+    } else {
+        (440, 14)
+    };
+    ui! {
+        Column (position: Position::Absolute, left: 0, top: 0, width: Dimension::percent(100), height: Dimension::percent(100),
+            align: AlignItems::Center, justify: JustifyContent::Center, container: true,
+            bg_color: ${ Color::rgba(8, 9, 12, (state.dialog_progress() * 154).to_int() as u8) }) {
+            Column (width: Dimension::percent(92), max_width: width, height: Dimension::percent(84), max_height: 296,
+                padding: Padding::all(inset), row_gap: 8, border_width: 1, border_color: DIVIDER,
+                bg_color: DIALOG_SURFACE) [motion, mirui::ui::OffscreenRender::default().with_opacity(0)] {
+                dialog_heading (${ if state.dialog_page() == Page::Options { "存档操作" } else { "存档位置" }.to_owned() }, icon)
+                if ${ state.dialog_page() == Page::Options } {
+                    Column (grow: 1.0, min_height: 0, clip_children: true, row_gap: metrics.gap) {
+                        walk ${ state.dialog_window() } with index by index {
+                            dialog_button (state, index, options)
+                        }
+                    } on SizeChanged {
+                        state.modal_viewport(event.new.height + Fixed::from_int(metrics.gap), ACTION_HEIGHT + metrics.gap);
+                    }
+                } else {
+                    Column (grow: 1.0, min_height: 0, min_width: 0) {
+                        reading (state, metrics, location_section)
+                    }
+                    Row (height: ACTION_HEIGHT, shrink: 0.0) {
+                        dialog_button (state, 0, location)
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[compose]
+fn dialog_button(state: model!(Manager), index: usize, layout: ActionLayout) -> Entity {
+    ui! {
+        decision_button (${ state.dialog_row(index) }, ${ if state.dialog_selection() == index { ACCENT } else { DIVIDER } },
+            index, layout, ACTION_HEIGHT, false)
+    }
+}
+
 const CHIP: i32 = 24;
 const SOURCE_X: i32 = 73;
 const SOCKET_X: i32 = 36;
@@ -426,35 +372,52 @@ fn save_chip(copy: bool) -> Entity {
         }
     }
 }
+const SAVE_TABS: [Tab; 3] = [Tab::States, Tab::Sram, Tab::Session];
+const TAB_INDICATOR_HEIGHT: i32 = 3;
+
 #[compose]
-fn tab(state: model!(Manager), index: usize, _metrics: Metrics) -> Entity {
+fn tabs(state: model!(Manager), metrics: Metrics) -> Entity {
+    let motion = state.clone();
+    let label_height = i32::from(TITLE_SIZE) + metrics.gap * 2;
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: 2) {
-            Text (
-                text: ["即时存档", "游戏进度", "联机"][index],
-                font: font(BODY_SIZE),
-                font_size: BODY_SIZE,
-                text_color: ${
-                    if state.tab() == [Tab::States, Tab::Sram, Tab::Session][index] {
-                        ACCENT
-                    } else {
-                        SECONDARY
-                    }
-                },
-                paragraph: super::widgets::paragraph(Center, 1)
-            ) [
-                FONT_PAINT,
-            ]
-            View (
-                height: 2,
-                min_width: 0,
-                bg_color: ${
-                    if state.tab() == [Tab::States, Tab::Sram, Tab::Session][index] {
-                        ACCENT
-                    } else {
-                        DIVIDER
-                    }
+        Column (
+            height: label_height + TAB_INDICATOR_HEIGHT,
+            shrink: 0.0,
+            min_width: 0,
+            bg_color: PANEL,
+            clip_children: true
+        ) {
+            Row (min_width: 0, height: label_height, shrink: 0.0) {
+                walk SAVE_TABS.into_iter() with tab {
+                    tab_label (state, tab)
                 }
+            }
+            View (height: TAB_INDICATOR_HEIGHT, min_width: 0, container: true, bg_color: DIVIDER) {
+                View (
+                    position: Position::Absolute,
+                    left: ${ Dimension::Percent(motion.tab_marker() * Fixed::from_ratio(100, 3)) },
+                    width: Dimension::Percent(Fixed::from_ratio(100, 3)),
+                    height: TAB_INDICATOR_HEIGHT,
+                    bg_color: ACCENT
+                )
+            }
+        }
+    }
+}
+
+#[compose]
+fn tab_label(state: model!(Manager), tab: Tab) -> Entity {
+    let label = state.clone();
+    ui! {
+        Column (
+            grow: 1.0,
+            min_width: 0,
+            justify: JustifyContent::Center,
+            bg_color: ${ if state.tab() == tab || tab == Tab::States && state.tab() == Tab::Backups { ACCENT_DIM } else { PANEL } }
+        ) {
+            text_block (
+                ${ if tab == Tab::States && label.tab() == Tab::Backups { Tab::Backups.label() } else { tab.label() } },
+                FOREGROUND, TITLE_SIZE, Center, 0, 1
             )
         }
     }
@@ -467,9 +430,11 @@ fn row(
     layout: ActionLayout,
     horizontal: bool,
 ) -> Entity {
-    let modal = layout == ActionLayout::SavesModal;
+    let modal = matches!(
+        layout,
+        ActionLayout::SavesOptions | ActionLayout::SavesModal
+    );
     let name = state.clone();
-    let detail = state.clone();
     ui! {
         Column (
             grow: if horizontal { 1.0 } else { 0.0 },
@@ -515,7 +480,7 @@ fn row(
                 ActionAnchor(index, layout),
             ] {
                 View (width: 3, height: 24, shrink: 0.0, bg_color: ACCENT)
-                Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: 2) {
+                Column (grow: 1.0, min_width: 0, min_height: 0, justify: JustifyContent::Center) {
                     text_block (
                         ${ if modal { name.row(index).0 } else { name.record_row(index).0 } },
                         FOREGROUND,
@@ -524,16 +489,6 @@ fn row(
                         0,
                         1
                     )
-                    if ${ !modal && !state.record_row(index).1.is_empty() } {
-                        text_block (
-                            ${ detail.record_row(index).1 },
-                            SECONDARY,
-                            BODY_SIZE,
-                            Start,
-                            0,
-                            1
-                        )
-                    }
                 }
             }
             focus_shadow (
@@ -546,45 +501,96 @@ fn row(
 }
 fn fact_row_height(
     state: &crate::launcher::saves::ManagerHandle,
-    context: Facts,
+    context: FactContext,
     index: usize,
 ) -> Fixed {
     state
         .fact_height(context, index)
-        .max(Fixed::from_int(i32::from(BODY_SIZE)))
+        .max(Fixed::from_int(i32::from(TITLE_SIZE)))
         + Fixed::from_int(ROW_LEADING * 2)
 }
 
+#[cfg(test)]
 #[compose]
-pub(super) fn facts(state: model!(Manager), metrics: Metrics, context: Facts) -> Entity {
+pub(super) fn panel_facts(state: model!(Manager), metrics: Metrics) -> Entity {
+    let context = FactContext::Panel;
     ui! {
         Column (
             min_width: 0,
-            height: ${
-                let count = fact_values(&state, context).len();
-                let rows = (0..count)
-                    .map(|index| fact_row_height(&state, context, index))
-                    .fold(Fixed::ZERO, |total, height| total + height);
-                rows + Fixed::from_int(count.saturating_sub(1) as i32 * metrics.gap)
-            },
+            height: ${ facts_height(&state, context, metrics) },
             shrink: 0.0,
             row_gap: metrics.gap
         ) {
-            walk ${ 0_usize..fact_values(&state, context).len() } with index by index {
+            walk ${ (0_usize..state.facts().len()).step_by(2) } with index by index {
+                Row (
+                    min_width: 0,
+                    height: ${ fact_row_height(&state, context, index)
+                        .max(fact_row_height(&state, context, index + 1)) },
+                    shrink: 0.0,
+                    column_gap: metrics.gap * 2
+                ) {
+                    fact (state, index, context)
+                    if ${ index + 1 < state.facts().len() } {
+                        fact (state, index + 1, context)
+                    } else {
+                        View (grow: 1.0, min_width: 0)
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[compose]
+fn reading_facts(state: model!(Manager), metrics: Metrics) -> Entity {
+    let context = FactContext::Reading;
+    ui! {
+        Column (
+            min_width: 0,
+            height: ${ facts_height(&state, context, metrics) },
+            shrink: 0.0,
+            row_gap: metrics.gap
+        ) {
+            walk ${ 0_usize..state.facts().len() } with index by index {
                 fact (state, index, context)
             }
         }
     }
 }
+fn facts_height(
+    state: &crate::launcher::saves::ManagerHandle,
+    context: FactContext,
+    metrics: Metrics,
+) -> Fixed {
+    let mut facts = (0..state.facts().len()).map(|index| fact_row_height(state, context, index));
+    let mut total = Fixed::ZERO;
+    while let Some(row) = facts.next() {
+        if total > Fixed::ZERO {
+            total += Fixed::from_int(metrics.gap);
+        }
+        let other = if context == FactContext::Panel {
+            facts.next()
+        } else {
+            None
+        };
+        total += row.max(other.unwrap_or_default());
+    }
+    total
+}
+
 #[compose]
-fn fact(state: model!(Manager), index: usize, context: Facts) -> Entity {
+fn fact(state: model!(Manager), index: usize, context: FactContext) -> Entity {
     let label = state.clone();
     let value = state.clone();
+    let reading = context == FactContext::Reading;
+    let label_size = if reading { TITLE_SIZE } else { BODY_SIZE };
+    let minimum = i32::from(TITLE_SIZE) + ROW_LEADING * 2;
     ui! {
         Row (
+            grow: if reading { 0.0 } else { 1.0 },
             min_width: 0,
             height: ${ fact_row_height(&state, context, index) },
-            min_height: i32::from(BODY_SIZE) + ROW_LEADING * 2,
+            min_height: minimum,
             shrink: 0.0,
             column_gap: 4,
             align: AlignItems::FlexStart,
@@ -594,28 +600,29 @@ fn fact(state: model!(Manager), index: usize, context: Facts) -> Entity {
             }
         ) {
             Text (
-                text: ${ fact_values(&label, context).get(index).map(|f| f.label.clone()).unwrap_or_default() },
-                width: 60,
+                text: ${ label.facts().get(index).map(|f| f.label.clone()).unwrap_or_default() },
+                width: i32::from(label_size) * 4,
                 height: Dimension::Content,
-                min_height: i32::from(BODY_SIZE),
+                min_height: i32::from(label_size),
                 shrink: 0.0,
-                font: font(BODY_SIZE),
-                font_size: BODY_SIZE,
+                font: font(label_size),
+                font_size: label_size,
                 text_color: SECONDARY,
                 paragraph: super::widgets::paragraph(Start, 1)
             ) [
                 FONT_PAINT,
             ]
             Text (
-                text: ${ fact_values(&value, context).get(index).map(|f| f.value.clone()).unwrap_or_default() },
+                text: ${ value.facts().get(index).map(|f| f.value.clone()).unwrap_or_default() },
                 grow: 1.0,
                 min_width: 0,
                 height: Dimension::Content,
-                min_height: i32::from(BODY_SIZE),
-                font: font(BODY_SIZE),
-                font_size: BODY_SIZE,
+                min_height: i32::from(TITLE_SIZE),
+                font: font(TITLE_SIZE),
+                font_size: TITLE_SIZE,
                 text_color: FOREGROUND,
-                paragraph: super::widgets::paragraph(Start, if context == Facts::Reading { 0 } else { 6 })
+                paragraph: super::widgets::paragraph(Start, 0),
+                clip_children: true
             ) [
                 FONT_PAINT,
             ] on SizeChanged { state.measure_fact(context, index, event.new.height); }
@@ -623,7 +630,7 @@ fn fact(state: model!(Manager), index: usize, context: Facts) -> Entity {
     }
 }
 #[compose]
-fn preview(state: model!(Manager), _metrics: Metrics) -> Entity {
+fn preview(state: model!(Manager)) -> Entity {
     ui! {
         View (
             grow: 1.0,
@@ -666,7 +673,8 @@ fn preview(state: model!(Manager), _metrics: Metrics) -> Entity {
                             left: ${ (state.preview_size().width - state.image_extent().width) / Fixed::from_int(2) },
                             top: ${ (state.preview_size().height - state.image_extent().height) / Fixed::from_int(2) },
                             width: ${ state.image_extent().width },
-                            height: ${ state.image_extent().height }
+                            height: ${ state.image_extent().height },
+                            transform: ${ mirui::types::Transform::translate(Fixed::ZERO, (Fixed::ONE - state.preview_progress()) * 10) }
                         )
                     }
                 }
@@ -693,14 +701,24 @@ pub(super) fn hints(state: model!(Manager), metrics: Metrics) -> Entity {
                 control_key ("左右", metrics, false)
                 control_label ("分区", metrics)
             }
+            if ${ matches!(state.page(), Page::Confirm(_)) && state.reading_limit() > Fixed::ZERO } {
+                control_key ("L/R", metrics, false)
+                control_label ("详情", metrics)
+            }
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum ReadingSection {
+    Session,
+    Location,
 }
 
 #[component]
 pub(super) struct SaveReading {
     state: model!(Manager),
-    location: bool,
+    section: ReadingSection,
 }
 #[system(order=Animation)]
 fn scroll_reading(
@@ -713,13 +731,11 @@ fn scroll_reading(
     commands: commands!(),
 ) {
     for (entity, node, offset, bounds) in nodes {
-        if !node.state.active()
-            || if node.location {
-                node.state.page() != Page::Location
-            } else {
-                node.state.tab() != Tab::Session || node.state.modal()
-            }
-        {
+        let shown = match node.section {
+            ReadingSection::Session => node.state.tab() == Tab::Session && !node.state.modal(),
+            ReadingSection::Location => node.state.dialog_page() == Page::Location,
+        };
+        if !node.state.active() || !shown {
             continue;
         }
         node.state.reading_bounds(bounds.max_y);
@@ -732,8 +748,7 @@ fn scroll_reading(
 #[view(component=SaveReading,systems=[scroll_reading::system()])]
 pub(super) fn save_reading() {}
 #[compose]
-fn reading(state: model!(Manager), metrics: Metrics, location: bool) -> Entity {
-    let context = Facts::Reading;
+fn reading(state: model!(Manager), metrics: Metrics, section: ReadingSection) -> Entity {
     ui! {
         Column (grow: 1.0, min_width: 0, min_height: 0, clip_children: true) [
             mirui::input::event::scroll::ScrollOffset::default(),
@@ -743,10 +758,10 @@ fn reading(state: model!(Manager), metrics: Metrics, location: bool) -> Entity {
             },
             SaveReading {
                 state: state.clone(),
-                location,
+                section,
             },
         ] {
-            facts (state, metrics, context)
+            reading_facts (state, metrics)
         }
     }
 }

@@ -404,7 +404,7 @@ class Svg:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--frames", type=Path, default=Path("/tmp/arkos-nearby-svg"))
+    parser.add_argument("--frames", type=Path, default=Path("/tmp/howff-svg"))
     parser.add_argument("--reuse-scenes", action="store_true")
     parser.add_argument("--toolchain", default="1.97.0")
     args = parser.parse_args()
@@ -430,7 +430,11 @@ def main():
             cwd=ROOT,
         )
         binary = Path(env["CARGO_TARGET_DIR"]) / "release/examples/dual_demo"
-        subprocess.run([str(binary), str(args.frames.resolve()), "--scene"], check=True)
+        subprocess.run(
+            [str(binary), str(args.frames.resolve()), "--scene"],
+            env=dict(env, NEARBY_MODAL_PATCH="pause"),
+            check=True,
+        )
     capture = json.loads((args.frames / "scenes.json").read_text())
     svg = Svg(capture)
     document = svg.build()

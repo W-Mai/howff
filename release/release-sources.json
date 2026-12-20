@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "runtime_version": "0.18.0",
+  "runtime_version": "0.19.0",
   "profile": "arkos4clone-4.4.189-rtl8188eu",
   "kernel_sha256": "73a123c06c67c002605bef637ef458aa43448a501c48ce27756f16e846d57f7a",
   "renderer": {
     "version": "0.56.0",
     "mirx_version": "0.56.0",
-    "sha256": "dff4aefa57284ed98db5390a0b54745de46a472ac8d6145a0181076200f65477",
-    "source_sha256": "d624a57c9f566ab67de15c779dcd6417b8d7023fc0f876dc058a3052cb81f05f",
+    "sha256": "76298d31e79b7ce63edaf4b8556d347250500721baba1d1bca326a2b6d696075",
+    "source_sha256": "11cf9611126b4a37a4275437ec1c088d8933cda0533c766f657f96b351b0d68c",
     "cargo_lock_sha256": "238e56d69f7db2fb2be04516ac5ea9f243d9fb0004c96d37cad173772d87c1cd",
     "mirui_crate_sha256": "c1fe6aa364fb4d7feb43e085cec92dd7480e8a35758dd9234277584c61f500b9",
     "mirui_macros_crate_sha256": "a6e7004d8a3a6be495a765c36418b120dbe011a0de889f26fbfcd9bf686fb1c4",
@@ -187,9 +187,29 @@
     "plugin_id": "arkos-platform",
     "target": "aarch64-unknown-linux-musl",
     "mirui_abi": "mirui-0.56.0",
-    "payload_sha256": "2b53753310365fc50e34a789367a5590a475596e87e519d2a1b68ff2a96a310e",
+    "payload_sha256": "f14a1bbd675298f5f87a5aaa0381aff02c501f27386c223083639453827344c9",
     "source": "native/platform-plugin",
-    "source_sha256": "b45f8bd847148a2a6762813ef92acd7c12592eda38fe9e49915f802a93e363ad",
+    "source_sha256": "22505fe61b7c3e61729228cc769da53ab1a2f4a0b232ecd493323cf272b41b70",
     "cargo_lock_sha256": "6bab160b3a79cd7c6735d2e23992d43c733ca94af105219e3d66b0955e6dbb2f"
-  }
+  },
+  "game_overlay": [
+    {
+      "schema": 1,
+      "target": "aarch64-linux-gnu",
+      "upstream_version": "1.22.2",
+      "upstream_sha256": "245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232",
+      "source_sha256": "daec5c53c73e3be55c0cf64fc6b64fe3c994e98b888263e43a16431dfe64dc69",
+      "bytes": 16443152,
+      "sha256": "0abef3f31a5e592bc382639382da21219a6dbb0bb5ccef655026f8532bbb2925"
+    },
+    {
+      "schema": 1,
+      "target": "arm-linux-gnueabihf",
+      "upstream_version": "1.22.2",
+      "upstream_sha256": "245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232",
+      "source_sha256": "daec5c53c73e3be55c0cf64fc6b64fe3c994e98b888263e43a16431dfe64dc69",
+      "bytes": 16334452,
+      "sha256": "2f0a714e3530bd7bdf00e02cbc3b0e237d740b4bedfb870754a571651f380609"
+    }
+  ]
 }

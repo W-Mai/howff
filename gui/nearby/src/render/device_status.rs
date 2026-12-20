@@ -6,6 +6,10 @@ use mirui::ui::widgets::{
     TextAlign::{Center, End},
 };
 
+#[cfg(any(target_os = "linux", test))]
+pub(super) const PLUG_GLYPH: mirui::render::path::Path =
+    path!(M 0 6 H 4 V 3 H 10 V 6 H 16 V 10 H 10 V 13 H 4 V 10 H 0 Z);
+
 const SIGNAL_WIDTH: i32 = 18;
 const CLOCK_WIDTH: i32 = 36;
 const BATTERY_BODY: i32 = 31;
@@ -133,9 +137,57 @@ fn status_contents(status: model!(DeviceStatus), color: ColorToken) -> Entity {
             ) [
                 FONT_PAINT,
             ]
+            battery_slot (status, color)
+        }
+    }
+}
+
+#[compose]
+fn battery_slot(status: model!(DeviceStatus), color: ColorToken) -> Entity {
+    #[cfg(not(any(target_os = "linux", test)))]
+    {
+        ui! {
             battery (status, color)
         }
     }
+    #[cfg(any(target_os = "linux", test))]
+    {
+        let power = res!(super::power::Runtime).with(|runtime| runtime.0.clone());
+        let pose = power.clone();
+        let connector = power.clone();
+        ui! {
+            View (width: BATTERY_WIDTH, height: BATTERY_HEIGHT, shrink: 0.0, container: true) {
+                View (width: BATTERY_WIDTH, height: BATTERY_HEIGHT, transform: ${ battery_pose(pose.plug()) }) {
+                    battery (status, color)
+                }
+                if ${ power.plug().is_some() } {
+                    Image (
+                        position: Position::Absolute, top: 1, left: BATTERY_WIDTH + 1,
+                        width: 13, height: 16, viewbox: 16, src: PLUG_GLYPH, color: ACCENT,
+                        transform: ${ plug_pose(connector.plug()) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn battery_pose(plug: Option<crate::launcher::power::Plug>) -> mirui::types::Transform {
+    use mirui::types::Transform;
+    plug.map_or(Transform::IDENTITY, |plug| {
+        let scale = Fixed::ONE + plug.accent * Fixed::from_ratio(1, 4);
+        Transform::translate(-plug.accent * 3, plug.accent * 2)
+            .compose(&Transform::scale(scale, scale))
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn plug_pose(plug: Option<crate::launcher::power::Plug>) -> mirui::types::Transform {
+    use mirui::types::Transform;
+    plug.map_or(Transform::IDENTITY, |plug| {
+        Transform::translate(plug.offset * 14, plug.accent * 2)
+    })
 }
 
 #[compose]

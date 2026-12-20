@@ -9,12 +9,12 @@ pub const HEIGHT: u16 = 780;
 pub const SCREEN_KEYS: [&str; 2] = ["demo-host", "demo-guest"];
 const BODY_W: f32 = 400.0;
 const BODY_H: f32 = 540.0;
-const BUTTON_DETAIL: Color = Color::rgb(48, 62, 53);
-const RIDGE: Color = Color::rgb(30, 48, 38);
-const INK: Color = Color::rgb(20, 35, 30);
+const BUTTON_DETAIL: Color = Color::rgb(52, 49, 64);
+const RIDGE: Color = Color::rgb(32, 29, 42);
+const INK: Color = Color::rgb(24, 22, 32);
 const PAPER: Color = Color::rgb(242, 237, 219);
 const GOLD: Color = Color::rgb(220, 164, 78);
-const QUIET: Color = Color::rgb(151, 172, 148);
+const QUIET: Color = Color::rgb(171, 161, 188);
 const TITLE: FontToken = FontToken::Custom("nearby_title");
 const SMALL: FontToken = FontToken::Custom("nearby_menu");
 
@@ -41,7 +41,7 @@ impl Pose {
 pub struct Frame {
     pub time: f32,
     pub poses: [Pose; 2],
-    pub presses: [f32; 2],
+    pub buttons: [(&'static str, f32); 2],
     pub title: &'static str,
     pub subtitle: &'static str,
     pub stage: usize,
@@ -49,10 +49,6 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn active_key(self) -> &'static str {
-        if self.stage == 6 { "Y" } else { "A" }
-    }
-
     fn spark(self, index: i32) -> Transform {
         let age = (self.time - 10.0).clamp(0.0, 1.2);
         let angle = index as f32 * std::f32::consts::TAU / 12.0;
@@ -129,12 +125,12 @@ fn caption(text: &'static str, x: i32, y: i32, w: i32, color: Color) -> Entity {
 #[compose]
 fn handheld(state: model!(Promo), side: usize) -> Entity {
     let shell = if side == 0 {
-        Color::rgb(224, 226, 209)
+        Color::rgb(231, 224, 216)
     } else {
         Color::rgb(111, 85, 143)
     };
     let edge = if side == 0 {
-        Color::rgb(156, 171, 155)
+        Color::rgb(166, 154, 165)
     } else {
         Color::rgb(65, 50, 91)
     };
@@ -238,7 +234,7 @@ fn handheld(state: model!(Promo), side: usize) -> Entity {
                     height: 36,
                     border_radius: 18,
                     bg_color: ${
-                        if button.0 == state.frame().active_key() && state.frame().presses[side] > 0.1 {
+                        if button.0 == state.frame().buttons[side].0 && state.frame().buttons[side].1 > 0.1 {
                             GOLD
                         } else {
                             INK
@@ -247,8 +243,8 @@ fn handheld(state: model!(Promo), side: usize) -> Entity {
                     transform: ${
                         Transform::translate(
                             Fixed::ZERO,
-                            (if button.0 == state.frame().active_key() {
-                                state.frame().presses[side] * 3.0
+                            (if button.0 == state.frame().buttons[side].0 {
+                                state.frame().buttons[side].1 * 3.0
                             } else {
                                 0.0
                             })
@@ -263,7 +259,7 @@ fn handheld(state: model!(Promo), side: usize) -> Entity {
                         font: TITLE,
                         font_size: 24,
                         text_color: ${
-                            if button.0 == state.frame().active_key() && state.frame().presses[side] > 0.1 {
+                            if button.0 == state.frame().buttons[side].0 && state.frame().buttons[side].1 > 0.1 {
                                 INK
                             } else {
                                 button.3
@@ -310,7 +306,7 @@ fn handheld(state: model!(Promo), side: usize) -> Entity {
                     width: 36,
                     height: 36,
                     border_radius: 18,
-                    bg_color: Color::rgb(47, 56, 48)
+                    bg_color: Color::rgb(55, 50, 66)
                 )
             }
             walk [171, 209].into_iter() with x {
@@ -321,7 +317,15 @@ fn handheld(state: model!(Promo), side: usize) -> Entity {
                     width: 20,
                     height: 14,
                     border_radius: 7,
-                    bg_color: INK
+                    bg_color: ${
+                        if x == 171 && state.frame().buttons[side].0 == "SELECT"
+                            && state.frame().buttons[side].1 > 0.1
+                        {
+                            GOLD
+                        } else {
+                            INK
+                        }
+                    }
                 )
             }
             caption ("SELECT  START", 150, 449, 104, INK)
@@ -332,7 +336,7 @@ fn handheld(state: model!(Promo), side: usize) -> Entity {
                 width: 8,
                 height: 8,
                 border_radius: 4,
-                bg_color: Color::rgb(175, 224, 118)
+                bg_color: Color::rgb(243, 188, 110)
             )
         }
     }
@@ -349,7 +353,7 @@ pub fn stage(state: model!(Promo)) -> Entity {
                     top: 144 + (i * 73) % 550,
                     width: if i % 4 == 0 { 5 } else { 2 },
                     height: if i % 4 == 0 { 5 } else { 2 },
-                    bg_color: Color::rgb(58, 77, 57),
+                    bg_color: Color::rgb(68, 56, 88),
                     transform: ${
                         Transform::translate(
                             Fixed::ZERO,
@@ -396,7 +400,7 @@ pub fn stage(state: model!(Promo)) -> Entity {
                         if state.frame().connected || ((state.frame().time * 7.0) as i32 % 7) == i {
                             GOLD
                         } else {
-                            Color::rgb(61, 83, 66)
+                            Color::rgb(75, 62, 95)
                         }
                     },
                     transform: ${ Transform::rotate_deg((state.frame().time * 90.0).into()) }
@@ -423,7 +427,7 @@ pub fn stage(state: model!(Promo)) -> Entity {
                     top: 728,
                     width: 20,
                     height: 4,
-                    bg_color: ${ if state.frame().stage == i as usize { GOLD } else { Color::rgb(66, 87, 66) } }
+                    bg_color: ${ if state.frame().stage == i as usize { GOLD } else { Color::rgb(73, 62, 88) } }
                 )
             }
             caption (PRODUCT_NAME, 36, 724, 180, PAPER)

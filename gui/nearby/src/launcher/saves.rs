@@ -1,8 +1,9 @@
+use super::confirmation::{Copy as DialogCopy, Kind as DialogKind, Snapshot};
 use crate::model::Action;
 use howff_menu::details::Fact;
 use howff_menu::input::{Generation, Sourced};
 use howff_menu::saves::{Kind, Operation, Record, Request, SourceMatch, Tab, View};
-use mirui::anim::{Tween, TweenConfig, ease};
+use mirui::anim::{SMOOTH, SNAPPY, Spring, Tween, TweenConfig, ease};
 use mirui::prelude::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,7 +19,6 @@ pub enum Page {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FactContext {
-    Preview,
     Panel,
     Reading,
 }
@@ -26,6 +26,14 @@ pub enum FactContext {
 const COPY_OUT: TweenConfig = TweenConfig::new(280, &ease::IN_OUT_CUBIC);
 const COPY_IN: TweenConfig = TweenConfig::new(260, &ease::OUT_CUBIC);
 const SEATED_MS: u64 = 220;
+
+fn tab_index(tab: Tab) -> i32 {
+    match tab {
+        Tab::States | Tab::Backups => 0,
+        Tab::Sram => 1,
+        Tab::Session => 2,
+    }
+}
 
 struct Transfer {
     key: String,
@@ -47,9 +55,22 @@ pub struct Manager {
     #[observe]
     pub page: Page,
     #[observe]
+    pub dialog_page: Page,
+    #[observe]
+    pub dialog_progress: Fixed,
+    #[observe]
+    pub dialog_selection: usize,
+    dialog_motion: super::popup::Track,
+    #[observe]
     pub selected: usize,
     #[observe]
     pub age: u16,
+    #[observe]
+    pub tab_marker: Fixed,
+    #[observe]
+    pub preview_progress: Fixed,
+    tab_motion: Spring,
+    preview_motion: Spring,
     #[observe]
     pub rows: usize,
     #[observe]
@@ -64,8 +85,9 @@ pub struct Manager {
     pub reading_offset: Fixed,
     #[observe]
     fact_layout_revision: u64,
-    fact_measurements: [Vec<Option<(Fact, Fixed)>>; 3],
-    reading_limit: Fixed,
+    fact_measurements: [Vec<Option<(Fact, Fixed)>>; 2],
+    #[observe]
+    pub reading_limit: Fixed,
     chosen: String,
     return_index: usize,
     return_key: String,
@@ -94,8 +116,16 @@ impl Default for Manager {
             shown: false,
             tab: Tab::States,
             page: Page::Browse,
+            dialog_page: Page::Browse,
+            dialog_progress: Fixed::ZERO,
+            dialog_selection: 0,
+            dialog_motion: super::popup::Track::visibility(),
             selected: 0,
             age: 0,
+            tab_marker: Fixed::ZERO,
+            preview_progress: Fixed::ONE,
+            tab_motion: Spring::preset(Fixed::ZERO, Fixed::ZERO, SNAPPY),
+            preview_motion: Spring::preset(Fixed::ONE, Fixed::ONE, SMOOTH),
             rows: 3,
             modal_rows: 3,
             span_start: Fixed::ZERO,
@@ -127,7 +157,7 @@ impl Default for Manager {
 #[model]
 impl Manager {
     pub fn measure_fact(&mut self, context: FactContext, index: usize, height: Fixed) {
-        let facts = self.layout_facts(context);
+        let facts = self.snapshot_facts();
         let Some(fact) = facts.get(index) else {
             return;
         };
@@ -140,16 +170,8 @@ impl Manager {
         }
     }
 
-    fn layout_facts(&self, context: FactContext) -> Vec<Fact> {
-        if context == FactContext::Preview {
-            self.snapshot_preview_facts()
-        } else {
-            self.snapshot_facts()
-        }
-    }
-
     fn snapshot_fact_height(&self, context: FactContext, index: usize) -> Fixed {
-        let facts = self.layout_facts(context);
+        let facts = self.snapshot_facts();
         self.fact_measurements[context as usize]
             .get(index)
             .and_then(|entry| entry.as_ref())
@@ -201,6 +223,8 @@ impl Manager {
         }
         if fresh {
             self.tab = view.return_tab;
+            self.tab_marker = Fixed::from_int(tab_index(self.tab));
+            self.tab_motion = Spring::preset(self.tab_marker, self.tab_marker, SNAPPY);
             self.page = Page::Browse;
             self.selected = 0;
             self.chosen.clear();
@@ -291,6 +315,9 @@ impl Manager {
     fn options(&self) -> Vec<(String, Option<Operation>)> {
         let mut values = Vec::new();
         if let Some(record) = self.record() {
+            if record.can(Operation::Fresh) {
+                values.push(("从头开始".into(), Some(Operation::Fresh)));
+            }
             if record.can(Operation::Backup) {
                 values.push(("创建备份".into(), Some(Operation::Backup)));
             }
@@ -370,6 +397,13 @@ impl Manager {
         }
     }
     pub fn input(&mut self, action: Action) {
+        if action == Action::Back
+            && !self.busy()
+            && self.page == Page::Browse
+            && self.dialog_page != Page::Browse
+        {
+            return;
+        }
         if self.delivered {
             self.end_transfer();
         }
@@ -382,11 +416,16 @@ impl Manager {
             }
             return;
         }
-        if (self.tab == Tab::Session || self.page == Page::Location)
-            && matches!(action, Action::Up | Action::Down)
-        {
+        let reading_page = self.tab == Tab::Session || self.page == Page::Location;
+        let scroll = if reading_page {
+            matches!(action, Action::Up | Action::Down)
+        } else {
+            self.page != Page::Browse && matches!(action, Action::PageUp | Action::PageDown)
+        };
+        if scroll {
+            let upward = matches!(action, Action::Up | Action::PageUp);
             self.reading_offset = (self.reading_offset
-                + Fixed::from_int(if action == Action::Up { -24 } else { 24 }))
+                + Fixed::from_int(if upward { -24 } else { 24 }))
             .clamp(Fixed::ZERO, self.reading_limit);
             return;
         }
@@ -488,10 +527,17 @@ impl Manager {
             },
             _ => {}
         }
-        self.changed_at = self.now;
         if previous != (self.page, self.tab, self.selected) {
             self.reading_offset = Fixed::ZERO;
             self.reading_limit = Fixed::ZERO;
+        }
+        if previous.0 == Page::Browse
+            && self.page == Page::Browse
+            && (previous.1 != self.tab || previous.2 != self.selected)
+        {
+            self.changed_at = self.now;
+            self.preview_motion = Spring::preset(Fixed::ZERO, Fixed::ONE, SMOOTH);
+            self.preview_progress = Fixed::ZERO;
         }
         self.revision += 1;
     }
@@ -518,6 +564,32 @@ impl Manager {
         }
     }
     pub fn tick(&mut self, now: u64) {
+        if self.page != Page::Browse {
+            self.dialog_page = self.page;
+            self.dialog_selection = self.selected;
+        }
+        self.dialog_motion
+            .show(self.shown && self.page != Page::Browse);
+        self.dialog_progress = self.dialog_motion.tick(now);
+        if !self.dialog_motion.visible() {
+            self.dialog_page = Page::Browse;
+        }
+        let dt = now.saturating_sub(self.now).min(32) as u16;
+        let tab = Fixed::from_int(tab_index(self.tab));
+        if self.tab_motion.target != tab {
+            self.tab_motion.retarget(tab, None);
+        }
+        if !self.tab_motion.is_settled() {
+            self.tab_motion.tick(dt);
+            self.tab_marker = self
+                .tab_motion
+                .value()
+                .clamp(Fixed::ZERO, Fixed::from_int(2));
+        }
+        if !self.preview_motion.is_settled() {
+            self.preview_motion.tick(dt);
+            self.preview_progress = self.preview_motion.value().clamp(Fixed::ZERO, Fixed::ONE);
+        }
         if let Some(flight) = self.transfer.as_mut() {
             let since = *flight.since.get_or_insert(now);
             let elapsed = now.saturating_sub(since);
@@ -536,7 +608,10 @@ impl Manager {
     #[observe]
     pub fn count(&self) -> usize {
         let _ = self.revision;
-        match self.page {
+        self.count_for(self.page)
+    }
+    fn count_for(&self, page: Page) -> usize {
+        match page {
             Page::Browse => {
                 if self.tab == Tab::Session {
                     0
@@ -549,24 +624,24 @@ impl Manager {
             _ => 1,
         }
     }
+    #[observe]
+    pub fn dialog_count(&self) -> usize {
+        let _ = self.revision;
+        self.count_for(self.dialog_page)
+    }
     fn snapshot_identity(&self) -> String {
         {
             self.view
                 .as_ref()
                 .and_then(|v| v.document.as_ref())
-                .map(|d| format!("{}  /  {}", d.title, d.core))
+                .map(|d| d.title.clone())
                 .unwrap_or_default()
         }
     }
     fn snapshot_record_row(&self, index: usize) -> (String, String) {
         self.records()
             .nth(index)
-            .map(|r| {
-                (
-                    r.title.clone(),
-                    format!("{}  {} KB", r.time_label, r.bytes.div_ceil(1024)),
-                )
-            })
+            .map(|r| (r.title.clone(), r.time_label.clone()))
             .unwrap_or_else(|| ("开始游戏".into(), String::new()))
     }
     #[observe]
@@ -584,7 +659,10 @@ impl Manager {
         self.records().count().max(1)
     }
     fn snapshot_row(&self, index: usize) -> (String, String) {
-        match self.page {
+        self.row_for(self.page, index)
+    }
+    fn row_for(&self, page: Page, index: usize) -> (String, String) {
+        match page {
             Page::Browse => self
                 .records()
                 .nth(index)
@@ -621,6 +699,7 @@ impl Manager {
                                 "恢复并启动"
                             }
                         }
+                        Operation::Fresh => "从头开始",
                         _ => {
                             if self
                                 .record()
@@ -642,6 +721,79 @@ impl Manager {
             ),
             _ => ("返回".into(), String::new()),
         }
+    }
+    fn snapshot_dialog_row(&self, index: usize) -> String {
+        self.row_for(self.dialog_page, index).0
+    }
+    pub fn confirmation_snapshot(&self) -> Option<Snapshot> {
+        if !self.shown
+            || self.busy()
+            || !matches!(self.page, Page::Confirm(_) | Page::Failure | Page::Room)
+        {
+            return None;
+        }
+        let view = self.view.as_ref();
+        let document = view.and_then(|view| view.document.as_ref());
+        let record = self.record();
+        let mut display = DialogCopy::default();
+        if let Some(record) = record {
+            display.item = record.title.clone();
+            display.detail = document.map(|doc| doc.title.clone()).unwrap_or_default();
+            display.time = record.time_label.clone();
+        }
+        let (title, impact) = match self.page {
+            Page::Confirm(Operation::Restore) => {
+                ("恢复备份", "替换所选位置，原存档将先备份。".into())
+            }
+            Page::Confirm(Operation::Delete) => {
+                display.danger = true;
+                if record.is_some_and(|record| record.kind == Kind::Backup) {
+                    ("删除存档", "此备份将被删除。".into())
+                } else {
+                    ("删除存档", "从即时存档移除，可在备份中恢复。".into())
+                }
+            }
+            Page::Confirm(Operation::Fresh) => {
+                display.item = document.map(|doc| doc.title.clone()).unwrap_or_default();
+                display.detail.clear();
+                display.time.clear();
+                ("从头开始", "本次从标题画面开始，自动存档保留。".into())
+            }
+            Page::Confirm(_) => {
+                if record.is_some_and(|record| record.source == SourceMatch::Unrecorded)
+                    && let Some(name) = document.and_then(|doc| doc.core.split_whitespace().next())
+                {
+                    display.note = format!("由 {name} 载入，存档的核心版本未知。");
+                }
+                let has_progress = document
+                    .is_some_and(|doc| doc.records.iter().any(|record| record.kind == Kind::Sram));
+                (
+                    "载入存档",
+                    if has_progress {
+                        "载入前会备份当前游戏进度。"
+                    } else {
+                        ""
+                    }
+                    .into(),
+                )
+            }
+            Page::Failure => (
+                "载入失败",
+                view.map(|view| view.error.clone()).unwrap_or_default(),
+            ),
+            Page::Room => ("联机中", "退出房间后可管理单机存档。".into()),
+            Page::Location | Page::Options | Page::Browse => return None,
+        };
+        display.title = title.into();
+        display.impact = impact;
+        Some(Snapshot {
+            kind: DialogKind::Save,
+            copy: display,
+            actions: (0..self.count_for(self.page))
+                .map(|index| self.row_for(self.page, index).0)
+                .collect(),
+            selected: self.selected,
+        })
     }
     fn snapshot_status(&self) -> String {
         {
@@ -672,6 +824,11 @@ impl Manager {
                 .unwrap_or_default()
         }
     }
+    fn snapshot_preview_time(&self) -> String {
+        self.record()
+            .map(|record| record.time_label.clone())
+            .unwrap_or_default()
+    }
     fn snapshot_image_extent(&self) -> LayoutSize {
         {
             let aspect = self
@@ -692,9 +849,6 @@ impl Manager {
     }
     fn snapshot_facts(&self) -> Vec<Fact> {
         self.facts_for_page(self.page)
-    }
-    fn snapshot_preview_facts(&self) -> Vec<Fact> {
-        self.facts_for_page(Page::Browse)
     }
     fn facts_for_page(&self, page: Page) -> Vec<Fact> {
         {
@@ -751,23 +905,16 @@ impl Manager {
     }
 }
 impl ManagerHandle {
-    pub fn heading(&self) -> String {
+    pub fn dialog_row(&self, index: usize) -> String {
         self.revision();
-        match self.page() {
-            Page::Browse => {
-                if self.tab() == Tab::Backups {
-                    "存档备份"
-                } else {
-                    "存档"
-                }
-            }
-            Page::Options => "存档操作",
-            Page::Confirm(Operation::Delete) => "删除存档",
-            Page::Confirm(Operation::Restore) => "恢复备份",
-            Page::Confirm(_) => "载入存档",
-            Page::Location => "存档位置",
-            Page::Failure => "操作未完成",
-            Page::Room => "房间正在使用中",
+        self.dialog_page();
+        self.snapshot_dialog_row(index)
+    }
+    pub fn heading(&self) -> String {
+        if self.tab() == Tab::Backups {
+            "存档备份"
+        } else {
+            "存档"
         }
         .into()
     }
@@ -775,11 +922,9 @@ impl ManagerHandle {
         self.revision();
         self.snapshot_identity()
     }
-    pub fn window(&self) -> std::ops::Range<usize> {
-        self.revision();
-        self.tab();
-        let n = self.count();
-        let selected = self.selected();
+    pub fn dialog_window(&self) -> std::ops::Range<usize> {
+        let n = self.dialog_count();
+        let selected = self.dialog_selection();
         let rows = self.modal_rows();
         let first = selected
             .saturating_sub(rows / 2)
@@ -822,11 +967,12 @@ impl ManagerHandle {
         self.preview_size();
         self.snapshot_image_extent()
     }
-    pub fn preview_facts(&self) -> Vec<Fact> {
+    pub fn preview_time(&self) -> String {
         self.revision();
         self.tab();
         self.selected();
-        self.snapshot_preview_facts()
+        self.page();
+        self.snapshot_preview_time()
     }
     pub fn fact_height(&self, context: FactContext, index: usize) -> Fixed {
         self.fact_layout_revision();
@@ -841,6 +987,7 @@ impl ManagerHandle {
         self.revision();
         self.selected();
         self.tab();
+        self.page();
         self.snapshot_facts()
     }
 }

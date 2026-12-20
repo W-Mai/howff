@@ -224,7 +224,7 @@ pub struct Flow {
     candidate: usize,
     pub outcome: Option<FlowExit>,
     network_only: bool,
-    confirm_disconnect: bool,
+    disconnect_confirmation: Option<bool>,
     disconnect_selected: bool,
     pub context: Option<Context>,
     pub page: Page,
@@ -320,7 +320,7 @@ impl Flow {
             candidate: 0,
             outcome: None,
             network_only: false,
-            confirm_disconnect: false,
+            disconnect_confirmation: None,
             disconnect_selected: false,
             context,
             page,
@@ -406,7 +406,7 @@ impl Flow {
     }
     fn set_page(&mut self, page: Page) {
         self.page = page;
-        self.confirm_disconnect = false;
+        self.disconnect_confirmation = None;
         self.disconnect_selected = false;
         self.generation += 1;
         self.input_epoch = monotonic();
@@ -563,15 +563,14 @@ impl Flow {
             && matches!(self.page, Page::Host | Page::Joined)
     }
     fn disconnect_confirmation(&mut self, open: bool) {
-        self.confirm_disconnect = open;
-        self.disconnect_selected = false;
+        self.disconnect_confirmation = open.then_some(false);
         self.input_epoch = monotonic();
     }
     fn back(&mut self) {
         if self.operation == Some(Operation::Detach) {
             return;
         }
-        if self.confirm_disconnect {
+        if self.disconnect_confirmation.is_some() {
             self.disconnect_confirmation(false);
             return;
         }
@@ -696,12 +695,13 @@ impl Flow {
             _ => return,
         };
         if self.network_actions() {
-            match (direction, self.confirm_disconnect, self.disconnect_selected) {
-                (-1 | 1, _, _) => self.disconnect_selected = direction > 0,
-                (0, false, false) => self.begin(Operation::Detach, json!({})),
-                (0, false, true) => self.disconnect_confirmation(true),
-                (0, true, false) => self.disconnect_confirmation(false),
-                (0, true, true) => {
+            match (direction, self.disconnect_confirmation) {
+                (-1 | 1, Some(_)) => self.disconnect_confirmation = Some(direction > 0),
+                (-1 | 1, None) => self.disconnect_selected = direction > 0,
+                (0, None) if self.disconnect_selected => self.disconnect_confirmation(true),
+                (0, None) => self.begin(Operation::Detach, json!({})),
+                (0, Some(false)) => self.disconnect_confirmation(false),
+                (0, Some(true)) => {
                     self.pending_back = Some(Some(if self.lobby {
                         Page::Lobby
                     } else {
@@ -977,7 +977,7 @@ impl Flow {
             self.input_epoch = monotonic();
         }
         if !self.network_actions() {
-            self.confirm_disconnect = false;
+            self.disconnect_confirmation = None;
             self.disconnect_selected = false;
         }
         if self.phase == "restore_failed" {
@@ -1081,10 +1081,17 @@ impl Flow {
     }
     pub fn view(&mut self) -> Value {
         let joined_game = self.session_id.is_some() && !self.network_only;
+        let joining_title = self
+            .target
+            .as_ref()
+            .map(|room| string(&room["listing"], "game"))
+            .filter(|name| !name.is_empty());
         let title = if self.network_only {
             "仅组网".into()
         } else if joined_game && self.state["game_title"].is_string() {
             label(string(&self.state, "game_title"))
+        } else if let Some(name) = joining_title {
+            label(name)
         } else {
             self.context
                 .as_ref()
@@ -1134,7 +1141,7 @@ impl Flow {
         if self.page == Page::Joined && players[0].is_empty() {
             players[0] = string(&room["listing"], "owner").into();
         }
-        let back = if self.confirm_disconnect {
+        let back = if self.disconnect_confirmation.is_some() {
             "取消"
         } else if self.established_network()
             || self.page == Page::Mode
@@ -1206,6 +1213,6 @@ impl Flow {
             token.truncate(32);
             token
         });
-        json!({"confirm_disconnect":self.confirm_disconnect,"launch_session":launch_session,"routine_stage":routine_stage,"room_game":string(listing,"game"),"artwork":string(listing,"artwork"),"player_names":players,"lobby":self.lobby,"current_game":self.context.is_some(),"entries":if self.page == Page::Candidates { self.state["candidates"].as_array().cloned().unwrap_or_default().into_iter().skip(self.candidate.saturating_sub(3)).take(4).collect::<Vec<_>>() } else { vec![] },"network_only":self.network_only,"local_address":self.state["local_address"].as_str().unwrap_or(""),"peers":self.state["peers"].as_array().cloned().unwrap_or_default(),"connected":truth(&self.state,"connected"),"page":self.page.name(),"title":title,"core":core,"selected":selected,"room_selected":room_selected,"rooms":rows,"room_name":if room.is_null() { String::new() } else { room_name(room) },"ready":truth(&self.state,"ready") && self.state["context_matches"] != false && self.pending_back.is_none() && matches!(self.phase.as_str(),"host_ready"|"waiting_start"|"starting"),"busy":self.operation.is_some(),"refreshing":self.scans() && self.scanning.unwrap_or(monotonic()<self.refreshing_until),"status":label(&self.message),"phase":self.phase,"back_label":back})
+        json!({"disconnect_confirmation":self.disconnect_confirmation.map(usize::from),"launch_session":launch_session,"routine_stage":routine_stage,"room_game":string(listing,"game"),"artwork":string(listing,"artwork"),"player_names":players,"lobby":self.lobby,"current_game":self.context.is_some(),"entries":if self.page == Page::Candidates { self.state["candidates"].as_array().cloned().unwrap_or_default().into_iter().skip(self.candidate.saturating_sub(3)).take(4).collect::<Vec<_>>() } else { vec![] },"network_only":self.network_only,"local_address":self.state["local_address"].as_str().unwrap_or(""),"peers":self.state["peers"].as_array().cloned().unwrap_or_default(),"connected":truth(&self.state,"connected"),"page":self.page.name(),"title":title,"core":core,"selected":selected,"room_selected":room_selected,"rooms":rows,"room_name":if room.is_null() { String::new() } else { room_name(room) },"ready":truth(&self.state,"ready") && self.state["context_matches"] != false && self.pending_back.is_none() && matches!(self.phase.as_str(),"host_ready"|"waiting_start"|"starting"),"busy":self.operation.is_some(),"refreshing":self.scans() && self.scanning.unwrap_or(monotonic()<self.refreshing_until),"status":label(&self.message),"phase":self.phase,"back_label":back})
     }
 }

@@ -10,7 +10,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 const JOURNAL: &str = "install-journal.json";
-const MAX_CHANGES: usize = crate::bundle::ALLOWED.len() + 16;
+const MAX_CHANGES: usize = crate::bundle::MAX_ASSETS + 16;
 
 #[derive(Clone)]
 pub(super) struct Layout {

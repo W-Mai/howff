@@ -70,7 +70,7 @@ python3 scripts/build_howff_gui.py snapshot --view docs/screenshots/views/room-c
 
 ## 双机演示动画
 
-`dual_demo` 使用 mirui 渲染掌机外壳、镜头变换和两个独立的菜单场景。分镜包括创建房间、搜索加入、房主确认、双机就绪、仅组网和主题切换。菜单页面复用应用的布局和动效；演示节奏经过编排。
+`dual_demo` 使用 mirui 渲染掌机外壳、镜头变换和两个独立的菜单场景。演示从收藏首页开始，依次展示创建房间、搜索加入、房主确认、双机就绪、仅组网和主题切换。菜单页面使用应用的布局和动效。
 
 安装 FFmpeg 和 libwebp 的 img2webp 工具后，执行以下命令生成 840×585、25 fps、20 秒循环 WebP：
 

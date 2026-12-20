@@ -4,6 +4,7 @@ mod controls;
 mod details;
 mod management;
 pub mod recipes;
+mod resume;
 mod saves;
 mod storage;
 pub mod tools;
@@ -61,6 +62,7 @@ enum Overlay {
     Tools,
     Exit,
     Power,
+    ConfirmPower(PowerAction),
     Network,
     ConfirmRestorePlay,
     Details(Section),
@@ -68,6 +70,30 @@ enum Overlay {
     Configuration,
     Saves,
     Management,
+}
+
+impl Overlay {
+    fn confirmation(
+        self,
+    ) -> Option<(howff_menu::ConfirmationKind, Self, MenuAction, &'static str)> {
+        use howff_menu::ConfirmationKind as Kind;
+        Some(match self {
+            Self::Exit => (Kind::Exit, Self::System, MenuAction::ShowExit, "返回原系统"),
+            Self::ConfirmPower(PowerAction::Poweroff) => {
+                (Kind::Power, Self::Power, MenuAction::Poweroff, "关机")
+            }
+            Self::ConfirmPower(PowerAction::Reboot) => {
+                (Kind::Power, Self::Power, MenuAction::Reboot, "重启")
+            }
+            Self::ConfirmRestorePlay => (
+                Kind::RestorePlay,
+                Self::Network,
+                MenuAction::RestorePlay,
+                "断开直连后开始游戏",
+            ),
+            _ => return None,
+        })
+    }
 }
 
 pub struct Controller {
@@ -84,6 +110,7 @@ pub struct Controller {
     wifi_return: MenuAction,
     configuration: configuration::Service,
     saves: saves::Service,
+    resume: resume::Service,
     saves_from_configuration: bool,
     management: management::Service,
     detail_expanded: bool,
@@ -92,7 +119,22 @@ pub struct Controller {
     pub status: String,
 }
 
+fn idle_label(value: Option<u64>) -> String {
+    value.map_or_else(|| "关闭".into(), |seconds| format!("{} 分钟", seconds / 60))
+}
+
 impl Controller {
+    pub(crate) fn physical(&mut self, input: howff_menu::power::Input) -> Option<Intent> {
+        match input {
+            howff_menu::power::Input::Poweroff => Some(Intent::Power(PowerAction::Poweroff)),
+            howff_menu::power::Input::Adjust { control, increase } => {
+                if let Err(error) = self.controls.side_adjust(control, increase) {
+                    self.status = error.to_string();
+                }
+                None
+            }
+        }
+    }
     pub fn new() -> Result<Self> {
         let mut result = Self {
             browsers: [Browser::launcher(true)?, Browser::launcher(false)?],
@@ -108,6 +150,7 @@ impl Controller {
             wifi_return: MenuAction::OpenWifi,
             configuration: Default::default(),
             saves: Default::default(),
+            resume: Default::default(),
             saves_from_configuration: false,
             management: Default::default(),
             detail_expanded: false,
@@ -120,6 +163,7 @@ impl Controller {
                 result.browsers[0].select_key(key);
             }
         }
+        result.controls.initialize();
         Ok(result)
     }
     pub fn shelf_layout(&mut self, grid: crate::catalog::shelf::Grid) {
@@ -145,6 +189,7 @@ impl Controller {
     }
 
     fn reopen(&mut self) {
+        self.resume.invalidate();
         for browser in &mut self.browsers {
             browser.reopen();
         }
@@ -153,10 +198,15 @@ impl Controller {
         self.browsers[self.tab.min(1)].game()
     }
     fn options(&self) -> Vec<MenuItem> {
+        self.menu_items(self.overlay)
+    }
+
+    fn menu_items(&self, overlay: Option<Overlay>) -> Vec<MenuItem> {
         use MenuAction::*;
-        match self.overlay {
+        match overlay {
             Some(Overlay::Game) => vec![
-                MenuItem::available(Play, "开始游戏"),
+                MenuItem::available(Play, self.resume.label()),
+                MenuItem::available(ShowSaveManager, "存档"),
                 if self.entry.as_ref().is_some_and(Entry::netplay) {
                     MenuItem::available(Multiplayer, "和朋友玩")
                 } else {
@@ -172,7 +222,6 @@ impl Controller {
                 ),
                 MenuItem::available(ShowGameDetails, "游戏详情"),
                 MenuItem::available(ShowGameSettings, "游戏设置"),
-                MenuItem::available(ShowSaveManager, "存档"),
                 MenuItem::available(Back, "返回"),
             ],
             Some(Overlay::Details(Section::Overview)) => vec![
@@ -216,8 +265,19 @@ impl Controller {
             })),
             Some(Overlay::Power) => vec![
                 MenuItem::available(Back, "返回"),
-                MenuItem::available(Poweroff, "确认关机"),
-                MenuItem::available(Reboot, "确认重启"),
+                MenuItem::available(Poweroff, "关机"),
+                MenuItem::available(Reboot, "重启"),
+                MenuItem::available(AutoLock, "自动锁屏")
+                    .with_value(idle_label(self.controls.policy.lock_after)),
+                MenuItem::available(AutoSuspend, "熄屏后待机")
+                    .with_value(idle_label(self.controls.policy.suspend_after)),
+            ],
+            Some(Overlay::ConfirmPower(action)) => vec![
+                MenuItem::available(Back, "返回"),
+                match action {
+                    PowerAction::Poweroff => MenuItem::available(Poweroff, "确认关机"),
+                    PowerAction::Reboot => MenuItem::available(Reboot, "确认重启"),
+                },
             ],
             Some(Overlay::ConfirmRestorePlay) => vec![
                 MenuItem::available(Back, "保留组网"),
@@ -239,6 +299,11 @@ impl Controller {
         self.overlay = Some(overlay);
         self.selection = 0;
         self.entry = self.game();
+        if overlay == Overlay::Game
+            && let Some(entry) = self.entry.as_ref()
+        {
+            self.resume.open(entry);
+        }
     }
     pub fn view(&mut self) -> Value {
         let total_started = Instant::now();
@@ -247,6 +312,7 @@ impl Controller {
         self.management.poll();
         self.configuration.poll();
         self.saves.poll();
+        self.resume.poll();
         if self.overlay == Some(Overlay::Saves) && self.saves.close_after && !self.saves.view.busy {
             self.close_saves();
         }
@@ -281,8 +347,17 @@ impl Controller {
             None,
         );
         let game = self.game();
-        let options = self.options();
-        let title = match self.overlay {
+        self.resume.focus(game.as_ref());
+        let confirmation = self.overlay.and_then(Overlay::confirmation);
+        let parent = confirmation.map_or(self.overlay, |(_, parent, _, _)| Some(parent));
+        let options = self.menu_items(parent);
+        let selected = confirmation.map_or(self.selection, |(_, _, action, _)| {
+            options
+                .iter()
+                .position(|item| item.action == action)
+                .unwrap_or_default()
+        });
+        let title = match parent {
             Some(Overlay::Game) => self.entry.as_ref().map(|e| e.name()).unwrap_or("游戏操作"),
             Some(Overlay::System) => "设置",
             Some(Overlay::Controls) => "亮度与音量",
@@ -293,6 +368,8 @@ impl Controller {
             Some(Overlay::Saves) => "存档",
             Some(Overlay::Exit) => "返回原系统",
             Some(Overlay::Power) => "电源",
+            Some(Overlay::ConfirmPower(PowerAction::Poweroff)) => "关机",
+            Some(Overlay::ConfirmPower(PowerAction::Reboot)) => "重启",
             Some(Overlay::Network) => "当前保留着直连网络",
             Some(Overlay::ConfirmRestorePlay) => "断开组网后开始游戏？",
             Some(Overlay::Details(Section::Overview)) => "游戏详情",
@@ -302,8 +379,18 @@ impl Controller {
             Some(Overlay::Details(Section::Storage)) => "存储空间",
             None => "",
         };
-        view["launcher"] = json!({"enabled":true,"tab":self.tab,"navigation":false,"key":game.as_ref().map(Entry::key).unwrap_or_default(),"netplay":game.as_ref().is_some_and(Entry::netplay),"overlay":title,"overlay_kind":match self.overlay {Some(Overlay::Game)=>"game",Some(Overlay::System)=>"system",Some(Overlay::Controls)=>"controls",Some(Overlay::Tools)=>"tools",Some(Overlay::Exit)=>"exit",Some(Overlay::Power)=>"power",Some(Overlay::Network)=>"network",Some(Overlay::ConfirmRestorePlay)=>"confirm_restore_play",Some(Overlay::Details(_))=>"details",Some(Overlay::Wifi)=>"wifi",Some(Overlay::Configuration)=>"configuration",Some(Overlay::Saves)=>"saves",Some(Overlay::Management)=>"management",None=>""},"items":options,"selected":self.selection,"retained":Self::retained()});
+        view["launcher"] = json!({"enabled":true,"tab":self.tab,"navigation":false,"key":game.as_ref().map(Entry::key).unwrap_or_default(),"netplay":game.as_ref().is_some_and(Entry::netplay),"overlay":title,"overlay_kind":match parent {Some(Overlay::Game)=>"game",Some(Overlay::System)=>"system",Some(Overlay::Controls)=>"controls",Some(Overlay::Tools)=>"tools",Some(Overlay::Exit)=>"exit",Some(Overlay::Power)=>"power",Some(Overlay::ConfirmPower(_))=>"confirm_power",Some(Overlay::Network)=>"network",Some(Overlay::ConfirmRestorePlay)=>"confirm_restore_play",Some(Overlay::Details(_))=>"details",Some(Overlay::Wifi)=>"wifi",Some(Overlay::Configuration)=>"configuration",Some(Overlay::Saves)=>"saves",Some(Overlay::Management)=>"management",None=>""},"items":options,"selected":selected,"retained":Self::retained()});
+        if let Some((kind, _, _, title)) = confirmation {
+            view["launcher"]["confirmation"] = json!(howff_menu::MenuConfirmation {
+                kind,
+                title: title.into(),
+                items: self.options(),
+                selected: self.selection,
+            });
+        }
         view["launcher"]["notice"] = self.status.clone().into();
+        view["launcher"]["power"] = json!(self.controls.policy);
+        view["launcher"]["side_level"] = json!(self.controls.side_reading());
         if self.overlay == Some(Overlay::Management) {
             view["launcher"]["management"] =
                 serde_json::to_value(&self.management.view).unwrap_or_default();
@@ -509,7 +596,7 @@ impl Controller {
                 self.selection = 0;
                 return Ok(None);
             }
-            if overlay == Overlay::ConfirmRestorePlay && selected == MenuAction::Back {
+            if overlay.confirmation().is_some() && selected == MenuAction::Back {
                 self.close_overlay(overlay);
                 return Ok(None);
             }
@@ -631,8 +718,27 @@ impl Controller {
                 }
                 MenuAction::Exit => Ok(Some(Intent::Exit)),
                 MenuAction::KeepNetworkExit => Ok(Some(Intent::KeepNetworkExit)),
-                MenuAction::Poweroff => Ok(Some(Intent::Power(PowerAction::Poweroff))),
-                MenuAction::Reboot => Ok(Some(Intent::Power(PowerAction::Reboot))),
+                MenuAction::AutoLock | MenuAction::AutoSuspend => {
+                    let selected_index = self.selection;
+                    self.controls
+                        .cycle_idle(selected == MenuAction::AutoSuspend)?;
+                    self.overlay = Some(Overlay::Power);
+                    self.selection = selected_index;
+                    Ok(None)
+                }
+                MenuAction::Poweroff | MenuAction::Reboot => {
+                    let operation = if selected == MenuAction::Poweroff {
+                        PowerAction::Poweroff
+                    } else {
+                        PowerAction::Reboot
+                    };
+                    if matches!(overlay, Overlay::ConfirmPower(_)) {
+                        Ok(Some(Intent::Power(operation)))
+                    } else {
+                        self.show(Overlay::ConfirmPower(operation));
+                        Ok(None)
+                    }
+                }
                 MenuAction::Play => Ok(self.entry.clone().map(Intent::Play)),
                 MenuAction::RestorePlay => Ok(self
                     .entry
@@ -696,10 +802,16 @@ impl Controller {
         Ok(None)
     }
     fn close_overlay(&mut self, overlay: Overlay) {
-        if overlay == Overlay::ConfirmRestorePlay {
-            self.disconnect_for_play = None;
-            self.overlay = Some(Overlay::Network);
-            self.selection = 0;
+        if let Some((_, parent, action, _)) = overlay.confirmation() {
+            if overlay == Overlay::ConfirmRestorePlay {
+                self.disconnect_for_play = None;
+            }
+            self.overlay = Some(parent);
+            self.selection = self
+                .options()
+                .iter()
+                .position(|item| item.action == action)
+                .unwrap_or_default();
             return;
         }
         if let Overlay::Details(section) = overlay {
@@ -767,6 +879,9 @@ impl Controller {
         } else if matches!(request, howff_menu::configuration::Request::Close { .. }) {
             if !self.configuration.view.saving {
                 self.overlay = Some(Overlay::Game);
+                if let Some(entry) = self.entry.as_ref() {
+                    self.resume.open(entry);
+                }
                 self.selection = self
                     .options()
                     .iter()
@@ -792,6 +907,9 @@ impl Controller {
             Overlay::Game
         });
         if !self.saves_from_configuration {
+            if let Some(entry) = self.entry.as_ref() {
+                self.resume.open(entry);
+            }
             self.selection = self
                 .options()
                 .iter()
@@ -928,7 +1046,7 @@ fn run_page(application: bool) -> Result<i32> {
                     }
                     let prepared = recipes::prepare(entry.path())?;
                     drop(display.take());
-                    single_player(prepared, None)?;
+                    single_player(prepared, entry.name(), None)?;
                 }
                 Intent::SavedPlay(entry, ticket) => {
                     let result = (|| -> Result<()> {
@@ -939,7 +1057,7 @@ fn run_page(application: bool) -> Result<i32> {
                         crate::session::require_idle()?;
                         let prepared = recipes::prepare(entry.path())?;
                         drop(display.take());
-                        single_player(prepared, Some(&ticket))
+                        single_player(prepared, entry.name(), Some(&ticket))
                     })();
                     crate::saves::launch::discard(&ticket);
                     controller
@@ -1098,7 +1216,7 @@ fn wait_game() -> Result<()> {
     Ok(())
 }
 
-fn single_player(launch: recipes::Launch, ticket: Option<&str>) -> Result<()> {
+fn single_player(launch: recipes::Launch, title: &str, ticket: Option<&str>) -> Result<()> {
     crate::menu::log(json!({"single_player":launch.path,"launch_command":launch.command}))?;
     let solo = crate::platform::system::Solo::acquire()?;
     let log_path = arkos::application::LOGS.path().join("launcher-game.log");
@@ -1112,7 +1230,7 @@ fn single_player(launch: recipes::Launch, ticket: Option<&str>) -> Result<()> {
         .transpose()?
         .flatten();
     let mut child = crate::menu::OwnedChild(
-        solo.command(&launch.command, ticket, &log_path, log)?
+        solo.command(&launch.command, title, ticket, &log_path, log)?
             .spawn()?,
     );
     let mut reader = std::io::BufReader::new(std::fs::File::open(log_path)?);
@@ -1213,6 +1331,7 @@ mod menu_tests {
             wifi_return: MenuAction::OpenWifi,
             configuration: Default::default(),
             saves: Default::default(),
+            resume: Default::default(),
             saves_from_configuration: false,
             management: Default::default(),
             detail_expanded: false,
@@ -1297,6 +1416,7 @@ mod menu_tests {
                 wifi_return: MenuAction::OpenWifi,
                 configuration: Default::default(),
                 saves: Default::default(),
+                resume: Default::default(),
                 saves_from_configuration: false,
                 management: Default::default(),
                 detail_expanded: false,
@@ -1337,6 +1457,7 @@ mod menu_tests {
                 wifi_return: MenuAction::OpenWifi,
                 configuration: Default::default(),
                 saves: Default::default(),
+                resume: Default::default(),
                 saves_from_configuration: false,
                 management: Default::default(),
                 detail_expanded: false,
@@ -1362,6 +1483,31 @@ mod menu_tests {
             );
             assert!(controller.input("back").unwrap().is_none());
             assert!(controller.overlay.is_none());
+            for cancel in ["back", "confirm"] {
+                controller.show(Overlay::System);
+                controller.selection = controller
+                    .options()
+                    .iter()
+                    .position(|item| item.action == MenuAction::ShowExit)
+                    .unwrap();
+                let parent = controller.view();
+                controller.input("confirm").unwrap();
+                for (action, expected) in [("right", 1), ("left", 0)] {
+                    controller.input(action).unwrap();
+                    let dialog = controller.view();
+                    for key in ["overlay", "overlay_kind", "items", "selected"] {
+                        assert_eq!(dialog["launcher"][key], parent["launcher"][key]);
+                    }
+                    assert_eq!(dialog["launcher"]["confirmation"]["selected"], expected);
+                }
+                controller.input(cancel).unwrap();
+                let returned = controller.view();
+                assert!(returned["launcher"]["confirmation"].is_null());
+                assert_eq!(
+                    returned["launcher"]["selected"],
+                    parent["launcher"]["selected"]
+                );
+            }
             controller.show(Overlay::Power);
             assert_eq!(controller.options()[0].action, MenuAction::Back);
             assert!(controller.input(back).unwrap().is_none());
@@ -1379,6 +1525,12 @@ mod menu_tests {
                     .iter()
                     .position(|item| item.action == action)
                     .unwrap();
+                assert!(controller.input("confirm").unwrap().is_none());
+                assert!(controller.overlay == Some(Overlay::ConfirmPower(operation)));
+                assert!(controller.input("back").unwrap().is_none());
+                assert_eq!(controller.options()[controller.selection].action, action);
+                assert!(controller.input("confirm").unwrap().is_none());
+                controller.selection = 1;
                 assert!(
                     matches!(controller.input("confirm").unwrap(), Some(Intent::Power(value)) if value == operation)
                 );

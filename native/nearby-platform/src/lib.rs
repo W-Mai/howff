@@ -4,6 +4,8 @@ pub mod arkos;
 pub mod backend;
 pub mod content;
 pub mod core;
+#[cfg(any(target_os = "linux", test))]
+pub mod cpu;
 pub mod device;
 pub mod ipc;
 pub mod plugin;

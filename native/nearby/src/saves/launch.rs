@@ -11,6 +11,7 @@ pub enum Intent {
     Configured,
     State { slot: i32, revision: String },
     Sram,
+    Fresh,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -18,6 +19,7 @@ pub enum Intent {
 struct Ticket {
     identity: super::Identity,
     game: std::path::PathBuf,
+    core_id: String,
     paths: crate::configuration::ResolvedSavePaths,
     intent: Intent,
     expires: f64,
@@ -35,6 +37,7 @@ pub fn issue(
         &Ticket {
             identity: super::Identity::from_context(context),
             game: context.game_path.clone(),
+            core_id: context.core_id.clone(),
             paths: paths.clone(),
             intent,
             expires: crate::system::monotonic() + 120.0,
@@ -81,21 +84,55 @@ pub fn take(args: &mut Vec<String>) -> Result<Option<String>> {
     Ok(id)
 }
 
+pub(crate) fn selected_arcade(
+    id: &str,
+    initial: &crate::context::Context,
+) -> Result<Option<crate::context::Context>> {
+    let ticket = read_ticket(id)?;
+    let choices = crate::core_choice::arcade_order(&initial.game_path);
+    if choices.is_empty()
+        || initial.frontend != "retroarch"
+        || !matches!(ticket.intent, Intent::State { .. } | Intent::Sram)
+    {
+        return Ok(None);
+    }
+    require(ticket.game == initial.game_path, "存档启动来源已变化")?;
+    let context = crate::arcade::solo_core(initial, &ticket.core_id)?;
+
+    ticket.validate_source(&context)?;
+    Ok(Some(context))
+}
+
+fn read_ticket(id: &str) -> Result<Ticket> {
+    require(crate::protocol::hex(id, 32), "存档启动凭据无效")?;
+    let ticket: Ticket = super::files::read_manifest(&Path::new(BASE).join(id))?;
+    require(
+        ticket.expires > crate::system::monotonic(),
+        "存档启动凭据已过期",
+    )?;
+    Ok(ticket)
+}
+
+impl Ticket {
+    fn validate_source(&self, context: &crate::context::Context) -> Result<()> {
+        require(
+            self.game == context.game_path
+                && self.core_id == context.core_id
+                && self.identity == super::Identity::from_context(context),
+            "存档启动来源已变化",
+        )
+    }
+}
+
 pub fn apply(
     id: &str,
     context: &mut crate::context::Context,
     settings: &crate::game::Settings,
     directory: &Path,
 ) -> Result<()> {
-    require(crate::protocol::hex(id, 32), "存档启动凭据无效")?;
+    let ticket = read_ticket(id)?;
     let path = Path::new(BASE).join(id);
-    let ticket: Ticket = super::files::read_manifest(&path)?;
-    require(
-        ticket.expires > crate::system::monotonic()
-            && ticket.game == context.game_path
-            && ticket.identity == super::Identity::from_context(context),
-        "存档启动来源已变化",
-    )?;
+    ticket.validate_source(context)?;
     let snapshot = crate::configuration::Snapshot::load(
         crate::configuration::Snapshot::environment(context)?,
         Default::default(),
@@ -122,8 +159,37 @@ pub fn apply(
     }
     fs::remove_file(path)?;
     if ticket.intent == Intent::Configured {
+        return super::resume::prepare(context, settings, directory);
+    }
+    if matches!(ticket.intent, Intent::State { slot: -1, .. })
+        && super::resume::prepare_slot(context, settings, directory, &snapshot, true)?
+    {
         return Ok(());
     }
+    let mut controls = pin_paths(context, &ticket.paths)?;
+    if let Intent::State { slot, .. } = ticket.intent {
+        if slot >= 0 {
+            context
+                .argv
+                .extend(["--entryslot".into(), slot.to_string()]);
+        }
+        controls.push_str(&format!(
+            "savestate_auto_load = \"{}\"\nstate_slot = \"{slot}\"\n",
+            slot < 0
+        ));
+    } else {
+        controls.push_str("savestate_auto_load = \"false\"\n");
+        if ticket.intent == Intent::Fresh {
+            controls.push_str("savestate_auto_save = \"false\"\n");
+        }
+    }
+    apply_controls(context, settings, directory, &ticket.paths, &controls)
+}
+
+pub(super) fn pin_paths(
+    context: &mut crate::context::Context,
+    paths: &crate::configuration::ResolvedSavePaths,
+) -> Result<String> {
     for (short, long) in [
         ("-e", "--entryslot"),
         ("-s", "--save"),
@@ -140,8 +206,8 @@ pub fn apply(
         .ok_or("游戏名称缺失")?
         .to_string_lossy();
     for (arg, path, extension, key) in [
-        ("-s", &ticket.paths.sram, "srm", "savefile_directory"),
-        ("-S", &ticket.paths.state, "state", "savestate_directory"),
+        ("-s", &paths.sram, "srm", "savefile_directory"),
+        ("-S", &paths.state, "state", "savestate_directory"),
     ] {
         let parent = path.parent().ok_or("存档目录缺失")?;
         require(
@@ -153,6 +219,9 @@ pub fn apply(
             if path.file_name().is_some_and(|name| {
                 name == std::ffi::OsStr::new(&format!("{game_name}.{extension}"))
             }) {
+                // RetroArch treats a missing -s/-S directory as a file.
+                super::files::solo(path)?;
+                crate::platform::system::Solo::ensure_save_directory(parent)?;
                 parent.to_string_lossy().into_owned()
             } else {
                 path.to_string_lossy().into_owned()
@@ -160,23 +229,20 @@ pub fn apply(
         ]);
         controls.push_str(&format!("{key} = \"{}\"\n", parent.display()));
     }
-    if let Intent::State { slot, .. } = ticket.intent {
-        if slot >= 0 {
-            context
-                .argv
-                .extend(["--entryslot".into(), slot.to_string()]);
-        }
-        controls.push_str(&format!(
-            "savestate_auto_load = \"{}\"\nstate_slot = \"{slot}\"\n",
-            slot < 0
-        ));
-    } else {
-        controls.push_str("savestate_auto_load = \"false\"\n");
-    }
+    Ok(controls)
+}
+
+pub(super) fn apply_controls(
+    context: &mut crate::context::Context,
+    settings: &crate::game::Settings,
+    directory: &Path,
+    paths: &crate::configuration::ResolvedSavePaths,
+    controls: &str,
+) -> Result<()> {
     let configuration = directory.join("save-launch.cfg");
     crate::system::private_write(
         &configuration,
-        crate::game::isolated(&settings.base, &controls).as_bytes(),
+        crate::game::isolated(&settings.base, controls).as_bytes(),
     )?;
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&configuration, fs::Permissions::from_mode(0o644))?;
@@ -187,7 +253,7 @@ pub fn apply(
         vec![],
     )?;
     require(
-        actual.saves.sram == ticket.paths.sram && actual.saves.state == ticket.paths.state,
+        actual.saves.sram == paths.sram && actual.saves.state == paths.state,
         "单次启动未能保留存档路径",
     )?;
     context.argv.push("--verbose".into());

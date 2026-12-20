@@ -5,8 +5,12 @@ use mirui::prelude::*;
 use mirui::ui::{text_input::TextInputSession, widgets::TextDocument};
 
 pub(crate) mod configuration;
+pub(crate) mod confirmation;
 pub(crate) mod management;
 pub(crate) mod popup;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) mod power;
 pub(crate) mod saves;
 pub(crate) mod text_entry;
 pub(crate) mod text_input;
@@ -58,6 +62,7 @@ pub struct Launcher {
     view: LauncherView,
     closing: Option<LauncherView>,
     pub(crate) popup: model!(owned popup::Presence),
+    pub(crate) confirmation: model!(owned confirmation::Confirmation),
     menu: MenuContent,
     pub(crate) configuration: model!(owned configuration::Editor),
     pub(crate) saves: model!(owned saves::Manager),
@@ -126,6 +131,7 @@ impl Default for Launcher {
             view: Default::default(),
             closing: None,
             popup: popup::Presence::default().into(),
+            confirmation: confirmation::Confirmation::default().into(),
             menu: Default::default(),
             configuration: configuration::Editor::default().into(),
             saves: saves::Manager::default().into(),
@@ -743,6 +749,8 @@ impl Launcher {
         self.configuration.tick(now);
         self.saves.tick(now);
         self.management.tick(now);
+        let confirmation = self.confirmation_snapshot();
+        self.confirmation.sync(confirmation, now);
         if self.wifi_page().pending() || self.launch_busy || self.opening_room {
             let (start, end) = wifi::loading_span(now);
             self.loading_start = start;
@@ -781,6 +789,68 @@ impl Launcher {
         } else if elapsed >= FEEDBACK_MS {
             self.progress = (elapsed * 1000 / HOLD_MS) as u16;
         }
+    }
+
+    fn confirmation_snapshot(&self) -> Option<confirmation::Snapshot> {
+        use crate::model::MenuAction;
+        use confirmation::{Copy, Kind, Snapshot, Symbol};
+
+        if self.closing.is_some() {
+            return None;
+        }
+        if self.saves.active() {
+            return self.saves.confirmation_snapshot();
+        }
+        if self.configuration.active() {
+            return self.configuration.confirmation_snapshot();
+        }
+        if self.management.active() {
+            return self.management.confirmation_snapshot();
+        }
+        use howff_menu::ConfirmationKind;
+        let confirmation = self.view.confirmation.as_ref()?;
+        let offered = |action| confirmation.items.iter().any(|item| item.action == action);
+        let (impact, danger, symbol) = match confirmation.kind {
+            ConfirmationKind::Power => (
+                if offered(MenuAction::Reboot) {
+                    "掌机将重新启动。"
+                } else {
+                    "关机后可按电源键开机。"
+                },
+                true,
+                Symbol::Power,
+            ),
+            ConfirmationKind::RestorePlay => (
+                "断开直连并恢复 Wi-Fi，然后启动游戏。",
+                false,
+                Symbol::Network,
+            ),
+            ConfirmationKind::Exit => (
+                if offered(MenuAction::KeepNetworkExit) {
+                    "返回原系统后，掌机保持当前直连。"
+                } else {
+                    "返回原系统，恢复先前使用的 Wi-Fi。"
+                },
+                false,
+                Symbol::Home,
+            ),
+        };
+        Some(Snapshot {
+            kind: Kind::System,
+            copy: Copy {
+                title: confirmation.title.clone(),
+                impact: impact.into(),
+                danger,
+                symbol,
+                ..Default::default()
+            },
+            actions: confirmation
+                .items
+                .iter()
+                .map(|item| item.name.clone())
+                .collect(),
+            selected: confirmation.selected,
+        })
     }
 
     #[effects]

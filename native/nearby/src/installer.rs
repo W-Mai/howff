@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::bundle::{ALLOWED, Asset, Bundle};
+use crate::bundle::{self, Asset, Bundle};
 use crate::compat::Device;
 use crate::content::digest;
 use crate::system::read;
@@ -130,7 +130,7 @@ fn allowed_target(name: &str) -> bool {
             "usr/local/bin/retroarch" | "usr/local/bin/retroarch32"
         )
         || name.strip_prefix(&format!("{ROOT}/")).is_some_and(|file| {
-            ALLOWED.contains(&file)
+            bundle::admits(file)
                 || matches!(
                     file,
                     "howff"
@@ -156,7 +156,7 @@ fn verify_record(record: &Record, layout: &Layout) -> Result<()> {
     let mut expected = BTreeMap::new();
     for asset in &record.assets {
         require(
-            ALLOWED.contains(&asset.name.as_str())
+            bundle::admits(&asset.name)
                 && expected
                     .insert(asset.name.clone(), asset.sha256.clone())
                     .is_none()
@@ -194,7 +194,7 @@ fn verify_record(record: &Record, layout: &Layout) -> Result<()> {
     )?;
     for (name, expected) in &record.files {
         require(
-            ALLOWED.contains(&name.as_str()) || name == "howff",
+            bundle::admits(name) || name == "howff",
             "Installation record contains an unrelated file",
         )?;
         let path = layout.file(name)?;
@@ -420,6 +420,17 @@ fn install_at(
             mode: asset.mode,
         });
     }
+    if let Some(previous) = previous.as_ref() {
+        for asset in &previous.assets {
+            if !files.contains_key(&asset.name) {
+                changes.push(Change {
+                    target: format!("{ROOT}/{}", asset.name),
+                    data: None,
+                    mode: asset.mode,
+                });
+            }
+        }
+    }
     let binary = fs::read(executable)?;
     require(
         binary.len() > 64
@@ -559,7 +570,7 @@ fn uninstall_at(layout: &Layout) -> Result<Value> {
                 "An unrecorded Options entry remains",
             )?;
         }
-        for name in ALLOWED.iter().copied().chain(std::iter::once("howff")) {
+        for name in bundle::asset_names().chain(std::iter::once("howff")) {
             require(
                 !layout.file(name)?.try_exists()?,
                 "Unrecorded application files remain",
@@ -672,7 +683,7 @@ mod tests {
             assert!(!allowed_target(path));
         }
         assert!(allowed_target(ENTRY_PATH));
-        assert!(allowed_target("opt/howff/assets/8188eu.ko"));
+        assert!(bundle::asset_names().all(|name| allowed_target(&format!("{ROOT}/{name}"))));
     }
 
     #[test]

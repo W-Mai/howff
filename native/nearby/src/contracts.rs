@@ -54,6 +54,7 @@ pub(crate) fn context() -> crate::context::Context {
         frontend: "retroarch".into(),
         frontend_path: "/opt/retroarch/bin/retroarch".into(),
         frontend_sha256: "c".repeat(64),
+        overlay_frontend: false,
         core_id: "fceumm".into(),
         core_path: "/home/ark/.config/retroarch/cores/fceumm_libretro.so".into(),
         game_path: "/roms/game.nes".into(),
@@ -313,14 +314,20 @@ fn established_groups_require_an_explicit_session_bound_disconnect() {
                 let opened_at = flow.input_epoch;
                 flow.dispatch("confirm", now());
                 assert!(flow.input_epoch > opened_at);
-                assert_eq!(flow.view()["confirm_disconnect"], true);
-                assert_eq!(flow.view()["selected"], 0);
+                assert_eq!(flow.view()["disconnect_confirmation"], 0);
+                assert_eq!(flow.view()["selected"], 1);
                 flow.status(flow.generation, status.clone());
                 flow.dispatch("right", opened_at);
-                assert_eq!(flow.view()["selected"], 0);
+                assert_eq!(flow.view()["disconnect_confirmation"], 0);
+                flow.dispatch("right", now());
+                assert_eq!(flow.view()["disconnect_confirmation"], 1);
+                assert_eq!(flow.view()["selected"], 1);
+                flow.dispatch("left", now());
+                assert_eq!(flow.view()["disconnect_confirmation"], 0);
+                assert_eq!(flow.view()["selected"], 1);
                 flow.dispatch(cancel, now());
-                assert_eq!(flow.view()["confirm_disconnect"], false);
-                assert_eq!(flow.view()["selected"], 0);
+                assert!(flow.view()["disconnect_confirmation"].is_null());
+                assert_eq!(flow.view()["selected"], 1);
                 assert!(flow.request.is_none());
             }
             for action in ["right", "confirm", "right", "confirm"] {
@@ -687,7 +694,7 @@ fn renderer_contract_contains_display_fields_without_launch_authority() {
         "status",
         "phase",
         "back_label",
-        "confirm_disconnect",
+        "disconnect_confirmation",
         "network_only",
         "connected",
         "local_address",
@@ -907,4 +914,95 @@ fn discovery_entry_always_starts_with_rooms_and_expands_actions_on_input() {
         assert_eq!(flow.page, Page::Lobby);
         assert!(flow.request.is_none());
     }
+}
+
+#[test]
+fn catalog_title_survives_scan_join_and_overlay_without_changing_game_identity() {
+    use crate::flow::Flow;
+    use crate::session::RoomEntry;
+    use serde_json::json;
+
+    let original = context();
+    let title = "本地标题 [A] $B";
+    let game = original.clone().with_title(title, "房主游戏");
+    assert_eq!(game.key(), original.key());
+    assert_eq!(game.identity, original.identity);
+    assert_eq!(game.argv, original.argv);
+    assert_eq!(game.game_path, original.game_path);
+    assert_eq!(Flow::new(Some(game.clone())).view()["title"], title);
+    assert_eq!(
+        crate::game_overlay::title_env(&game.title),
+        format!("HOWFF_GAME_TITLE={title}")
+    );
+
+    let mut room = RoomEntry::observed(
+        "DIRECT-NP-bbbbbb-0123456789abc",
+        "12:34:56:78:9a:bc",
+        80,
+        "",
+    )
+    .unwrap();
+    let mut cache = json!({"listings":{room.id.clone():{
+        "expires": 100.0,
+        "listing":{"owner":"好友","game":"game","artwork":"cover.png"},
+        "local_game":{"path":game.game_path,"name":title}
+    }}});
+    let mut rows = json!([room]);
+    crate::discovery::enrich(&mut cache, &mut rows, 50.0, None);
+    let mut flow = Flow::lobby(Some(original.clone().with_title("其他游戏", "")));
+    flow.scan(flow.generation, json!({"rooms":rows}));
+    let view = flow.view();
+    assert_eq!(view["room_game"], title);
+    assert_eq!(view["artwork"], "cover.png");
+    assert!(
+        view["rooms"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with(title)
+    );
+    flow.dispatch("confirm", crate::system::monotonic() + 1.0);
+    assert_eq!(flow.view()["title"], title);
+    let hint = crate::discovery::bind_preview(&cache, &mut room, 51.0, None).unwrap();
+    assert_eq!(room.game_title(), title);
+    assert_eq!(
+        original
+            .clone()
+            .with_title(&hint.name, room.game_title())
+            .title,
+        title
+    );
+    assert_eq!(
+        original.clone().with_title("game.nes", "房主游戏").title,
+        "房主游戏"
+    );
+    assert_eq!(
+        original.clone().with_advertised_title("房主游戏").title,
+        "房主游戏"
+    );
+    assert_eq!(original.with_title("", "").title, "game");
+}
+
+#[test]
+fn scan_without_probe_metadata_never_caches_the_selected_game_as_a_match() {
+    use crate::session::RoomEntry;
+    use serde_json::json;
+    let game = context().with_title("本地游戏", "");
+    let mut room = RoomEntry::observed(
+        "DIRECT-NP-bbbbbb-0123456789abc",
+        "12:34:56:78:9a:bc",
+        80,
+        &game.identity.content.sha256,
+    )
+    .unwrap();
+    let mut cache = json!({"listings":{room.id.clone():{
+        "expires":100.0,"listing":{"owner":"好友","game":"","artwork":""},"local_game":null
+    }}});
+    let mut rows = json!([room]);
+    crate::discovery::enrich(&mut cache, &mut rows, 50.0, Some(&game));
+    assert_eq!(rows[0]["listing"]["game"], game.title);
+    assert!(crate::discovery::bind_preview(&cache, &mut room, 51.0, Some(&game)).is_none());
+    assert_eq!(room.game_title(), game.title);
+    crate::discovery::enrich(&mut cache, &mut rows, 52.0, None);
+    assert_eq!(rows[0]["listing"]["game"], "");
+    assert_eq!(rows[0]["listing"]["artwork"], "");
 }

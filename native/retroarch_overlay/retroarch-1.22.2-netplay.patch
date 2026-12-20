@@ -1,0 +1,14 @@
+--- a/network/netplay/netplay_frontend.c
++++ b/network/netplay/netplay_frontend.c
+@@ -935,0 +936 @@
++   {
+@@ -936,0 +938,9 @@
++#if defined(__linux__) && defined(__aarch64__)
++      if (ctrans->compression_stream && ret == NETPLAY_COMPRESSION_ZLIB)
++      {
++         const char *paired = getenv("HOWFF_GAME_PAIRED");
++         if (paired && !strcmp(paired, "1"))
++            ctrans->compression_backend->define(ctrans->compression_stream, "level", 1);
++      }
++#endif
++   }

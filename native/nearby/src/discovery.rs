@@ -121,14 +121,51 @@ pub(crate) struct LocalGame {
     pub name: String,
 }
 
-pub(crate) fn preview_game(cache: &Value, room: &RoomEntry, now: f64) -> Option<LocalGame> {
-    let record = &cache["listings"][&room.id];
-    if room.purpose() != crate::purpose::SessionPurpose::Game
-        || now >= record["expires"].as_f64()?
-    {
+#[derive(Serialize, Deserialize)]
+struct Preview {
+    expires: f64,
+    #[serde(default)]
+    listing: Listing,
+    local_game: Option<LocalGame>,
+}
+
+impl Preview {
+    fn current(cache: &Value, room: &RoomEntry, now: f64) -> Option<Self> {
+        let preview = Self::deserialize(&cache["listings"][&room.id]).ok()?;
+        (now < preview.expires).then_some(preview)
+    }
+
+    fn display_listing(&self, room: &RoomEntry, current: Option<&Context>) -> Listing {
+        let mut listing = self.listing.clone();
+        if let Some(game) = &self.local_game {
+            listing.game =
+                crate::catalog::metadata::game_title(&game.path, &game.name, &listing.game);
+        } else if let Some(game) =
+            current.filter(|_| room.same_game_hint && listing.game.is_empty())
+        {
+            // A short SSID hint can decorate this view while waiting for WPS.
+            // Never persist it as a local match or reuse it for another game.
+            listing.game = game.title.clone();
+            if let Some(image) = crate::catalog::cached_artwork(&game.game_path) {
+                listing.artwork = image.to_string_lossy().into_owned();
+            }
+        }
+        listing
+    }
+}
+
+pub(crate) fn bind_preview(
+    cache: &Value,
+    room: &mut RoomEntry,
+    now: f64,
+    current: Option<&Context>,
+) -> Option<LocalGame> {
+    if room.purpose() != crate::purpose::SessionPurpose::Game {
         return None;
     }
-    LocalGame::deserialize(record.get("local_game")?).ok()
+    let preview = Preview::current(cache, room, now)?;
+    room.listing = Some(preview.display_listing(room, current));
+    preview.local_game
 }
 
 fn local_game<'a>(
@@ -145,7 +182,7 @@ fn local_game<'a>(
         .advertised_game(&key)
 }
 
-pub(crate) fn enrich(cache: &mut Value, rows: &mut Value, now: f64) {
+pub(crate) fn enrich(cache: &mut Value, rows: &mut Value, now: f64, current: Option<&Context>) {
     let Some(rows) = rows.as_array_mut() else {
         return;
     };
@@ -155,10 +192,7 @@ pub(crate) fn enrich(cache: &mut Value, rows: &mut Value, now: f64) {
         let Ok(room) = serde_json::from_value::<RoomEntry>(row.clone()) else {
             continue;
         };
-        let saved = &cache["listings"][&room.id];
-        let record = if saved["expires"].as_f64().is_some_and(|at| now < at) {
-            saved.clone()
-        } else {
+        let record = Preview::current(cache, &room, now).unwrap_or_else(|| {
             let ad = command("wpa_cli", &["-i", "wlan0", "bss", &room.bssid], 2, true)
                 .ok()
                 .and_then(|bss| advert(&room, &bss));
@@ -169,9 +203,6 @@ pub(crate) fn enrich(cache: &mut Value, rows: &mut Value, now: f64) {
                 if room.purpose() == crate::purpose::SessionPurpose::Game {
                     listing.game = ad.game;
                     if let Some(entry) = local_game(&ad.key, &index) {
-                        if listing.game.is_empty() {
-                            listing.game = entry.name().into();
-                        }
                         listing.artwork = entry
                             .image()
                             .map(|p| p.to_string_lossy().into_owned())
@@ -187,10 +218,14 @@ pub(crate) fn enrich(cache: &mut Value, rows: &mut Value, now: f64) {
                 listing.owner = crate::identity::remembered_name(&room.bssid).unwrap_or_default();
                 2.0
             };
-            json!({"expires":now+ttl,"listing":listing,"local_game":hint})
-        };
-        row["listing"] = record["listing"].clone();
-        next.insert(room.id, record);
+            Preview {
+                expires: now + ttl,
+                listing,
+                local_game: hint,
+            }
+        });
+        row["listing"] = json!(record.display_listing(&room, current));
+        next.insert(room.id, json!(record));
     }
     cache["listings"] = Value::Object(next);
 }
@@ -202,7 +237,7 @@ mod tests {
 
     #[test]
     fn local_preview_requires_a_current_matching_game_room() {
-        let room = RoomEntry::observed(
+        let mut room = RoomEntry::observed(
             "DIRECT-NP-012345-0123456789abc",
             "12:34:56:78:9a:bc",
             75,
@@ -214,21 +249,21 @@ mod tests {
             "local_game": {"path":"/roms/nes/game.nes","name":"Local title"}
         }}});
         assert_eq!(
-            preview_game(&cache, &room, 29.0).unwrap().path,
+            bind_preview(&cache, &mut room, 29.0, None).unwrap().path,
             Path::new("/roms/nes/game.nes")
         );
-        assert!(preview_game(&cache, &room, 30.0).is_none());
+        assert!(bind_preview(&cache, &mut room, 30.0, None).is_none());
         let mut other = room.clone();
         other.id.push_str("-other");
-        assert!(preview_game(&cache, &other, 29.0).is_none());
+        assert!(bind_preview(&cache, &mut other, 29.0, None).is_none());
         other = room.clone();
         other.ssid = "DIRECT-NW-0123456789abc".into();
-        assert!(preview_game(&cache, &other, 29.0).is_none());
+        assert!(bind_preview(&cache, &mut other, 29.0, None).is_none());
         cache["listings"][&room.id]
             .as_object_mut()
             .unwrap()
             .remove("local_game");
-        assert!(preview_game(&cache, &room, 29.0).is_none());
+        assert!(bind_preview(&cache, &mut room, 29.0, None).is_none());
     }
 
     #[test]

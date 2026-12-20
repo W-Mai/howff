@@ -1,4 +1,4 @@
-use super::model::{NetworkPeer, Page, Phase, RoomRow, View};
+use super::model::{GameRow, LibraryKind, NetworkPeer, Page, Phase, RoomRow, View};
 use super::scene::{Frame, Pose};
 use super::theme::Palette;
 
@@ -21,8 +21,41 @@ fn base() -> View {
     View {
         title: "魂斗罗".into(),
         core: "NES / FC".into(),
+        return_to_launcher: true,
+        current_game: true,
+        player_names: ["白色掌机".into(), "紫色掌机".into()],
         ..View::default()
     }
+}
+
+fn home(retained: bool) -> View {
+    let mut view = View {
+        page: Page::Games,
+        ..View::default()
+    };
+    view.launcher.enabled = true;
+    view.launcher.retained = retained;
+    view.launcher.key = "contra".into();
+    view.launcher.netplay = true;
+    view.library.kind = LibraryKind::Favorites;
+    view.library.position = 1;
+    view.entries = [
+        ("contra", "魂斗罗", "nes"),
+        ("bomberman", "超级炸弹人 5", "snes"),
+        ("tetris", "俄罗斯方块", "gb"),
+        ("fire-emblem", "火焰纹章", "gba"),
+    ]
+    .into_iter()
+    .map(|(key, name, icon)| GameRow {
+        key: key.into(),
+        name: name.into(),
+        icon: icon.into(),
+        favorite: true,
+        ..GameRow::default()
+    })
+    .collect();
+    view.library.total = view.entries.len();
+    view
 }
 
 fn smooth(t: f32) -> f32 {
@@ -34,25 +67,31 @@ fn envelope(t: f32, begin: f32, end: f32) -> f32 {
     smooth((t - begin) / 0.75) * (1.0 - smooth((t - end) / 0.75))
 }
 
-fn pulse(t: f32, events: &[f32]) -> f32 {
+fn button(t: f32, events: &[(f32, &'static str)]) -> (&'static str, f32) {
     events
         .iter()
-        .map(|event| {
+        .rev()
+        .find_map(|(event, key)| {
             let age = t - event;
-            if (0.0..0.48).contains(&age) {
-                (1.0 - age / 0.48).powi(2)
-            } else {
-                0.0
-            }
+            (0.0..0.48)
+                .contains(&age)
+                .then(|| (*key, (1.0 - age / 0.48).powi(2)))
         })
-        .fold(0.0, f32::max)
+        .unwrap_or(("", 0.0))
 }
 
 pub fn at(t: f32) -> Shot {
     let t = t.rem_euclid(SECONDS);
-    let mut left = base();
-    let mut right = base();
-    right.selected = 1;
+    let mut left = if (1.0..12.6).contains(&t) {
+        base()
+    } else {
+        home((15.5..18.0).contains(&t))
+    };
+    let mut right = if (5.3..12.6).contains(&t) {
+        base()
+    } else {
+        home((15.5..18.0).contains(&t))
+    };
     let stage = match t {
         t if t < 2.0 => 0,
         t if t < 4.8 => 1,
@@ -76,14 +115,17 @@ pub fn at(t: f32) -> Shot {
         }
     }
     if (5.3..7.0).contains(&t) {
-        right.page = Page::Rooms;
-        right.selected = 0;
+        right.page = Page::Lobby;
+        right.lobby = true;
+        right.current_game = false;
+        right.title.clear();
+        right.core.clear();
         right.refreshing = t < 6.5;
         if t >= 5.9 {
             right.rooms.push(RoomRow {
                 key: "demo-room".into(),
                 name: "房间 A216".into(),
-                detail: "同一游戏，可以加入".into(),
+                detail: "魂斗罗".into(),
                 signal: 4,
                 available: true,
             });
@@ -113,7 +155,9 @@ pub fn at(t: f32) -> Shot {
     }
     if (12.6..15.5).contains(&t) {
         for (index, view) in [&mut left, &mut right].into_iter().enumerate() {
+            *view = base();
             view.network_only = true;
+            view.current_game = false;
             view.title.clear();
             view.core.clear();
             view.selected = 0;
@@ -135,7 +179,7 @@ pub fn at(t: f32) -> Shot {
                 }
                 .into();
                 view.peers.push(NetworkPeer {
-                    name: "好友".into(),
+                    name: view.player_names[1 - index].clone(),
                     address: if index == 0 {
                         "192.168.49.2"
                     } else {
@@ -154,11 +198,30 @@ pub fn at(t: f32) -> Shot {
         Palette::Forest
     };
     if (15.5..18.0).contains(&t) {
-        left.selected = usize::from((16.0..17.0).contains(&t));
+        left.selected = usize::from(t >= 16.0);
         right.selected = 1 - left.selected;
+        for view in [&mut left, &mut right] {
+            view.library.position = view.selected + 1;
+            view.launcher.key = view.entries[view.selected].key.clone();
+        }
     }
-    let host_events = [2.45, 8.45, 13.3, 16.2, 17.0, 18.0];
-    let guest_events = [5.15, 6.95, 13.3, 16.2, 17.0, 18.0];
+    let host_events = [
+        (0.95, "X"),
+        (2.55, "A"),
+        (8.45, "A"),
+        (13.45, "A"),
+        (16.2, "Y"),
+        (17.0, "Y"),
+        (18.0, "Y"),
+    ];
+    let guest_events = [
+        (5.25, "SELECT"),
+        (6.95, "A"),
+        (13.45, "A"),
+        (16.2, "Y"),
+        (17.0, "Y"),
+        (18.0, "Y"),
+    ];
     let host_focus = envelope(t, 1.5, 4.5) + envelope(t, 7.5, 9.0);
     let guest_focus = envelope(t, 4.5, 7.5);
     let focus = host_focus - guest_focus;
@@ -179,31 +242,31 @@ pub fn at(t: f32) -> Shot {
         },
     ];
     let captions = [
-        ("和好友一起玩", howff_menu::brand::NAME),
-        ("创建房间", "01   OPEN A ROOM"),
-        ("发现附近的好友", "02   NEARBY ROOMS"),
-        ("确认加入", "03   YOU'RE INVITED"),
-        ("准备好了，一起出发", "04   READY, PLAYER TWO"),
-        ("仅组网，也能一起玩", "LOCAL NETWORK  /  KEEP CONNECTED"),
-        ("换个主题，继续冒险", "FOREST  /  SUNSET  /  NIGHT"),
+        ("从收藏出发", howff_menu::brand::NAME),
+        ("创建房间", "PLAYER 1"),
+        ("发现附近的房间", "PLAYER 2"),
+        ("确认加入", "PLAYER 1"),
+        ("双机就绪", "PLAYER 1  +  PLAYER 2"),
+        ("仅组网", "WI-FI DIRECT"),
+        ("主题切换", "LIGHT  /  WARM  /  DARK"),
     ];
     Shot {
         screens: [
             Screen {
                 view: left,
                 palette,
-                press: host_events.iter().filter(|event| t >= **event).count() as u8,
+                press: host_events.iter().filter(|(event, _)| t >= *event).count() as u8,
             },
             Screen {
                 view: right,
                 palette,
-                press: guest_events.iter().filter(|event| t >= **event).count() as u8,
+                press: guest_events.iter().filter(|(event, _)| t >= *event).count() as u8,
             },
         ],
         frame: Frame {
             time: t,
             poses,
-            presses: [pulse(t, &host_events), pulse(t, &guest_events)],
+            buttons: [button(t, &host_events), button(t, &guest_events)],
             title: captions[stage].0,
             subtitle: captions[stage].1,
             stage,

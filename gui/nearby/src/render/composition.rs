@@ -151,13 +151,18 @@ pub(super) fn shell(state: model!(DisplayState), metrics: Metrics, launcher: boo
 }
 
 #[compose]
-pub(super) fn room_pages(state: model!(DisplayState), metrics: Metrics) -> Entity {
+pub(super) fn room_pages(
+    state: model!(DisplayState),
+    deck: model!(super::deck::Deck),
+    metrics: Metrics,
+) -> Entity {
+    use mirui::ui::widgets::navigation::PageTransition;
     ui! {
         PageView (
             grow: 1.0,
             min_height: 0,
             page: ${ state.page_key() },
-            transition: ${ state.transition() }
+            transition: ${ if deck.entering_room() { PageTransition::None } else { state.transition() } }
         ) on CreatePage(create_page::callback(state.clone(), metrics))
     }
 }

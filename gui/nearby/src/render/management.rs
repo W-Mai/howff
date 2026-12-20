@@ -52,14 +52,21 @@ pub(super) fn panel_contents(state: model!(Manager), metrics: Metrics) -> Entity
 fn management_body(state: model!(Manager), metrics: Metrics) -> Entity {
     ui! {
         Column (grow: 1.0, min_height: 0, min_width: 0) {
-            if ${ state.page() == Page::Detail } {
-                detail (state, metrics)
+            if ${ state.page() == Page::Confirm } {
+                View (grow: 1.0, min_height: 0, min_width: 0)
             } else {
-                regular_panel (state, metrics)
+                Column (grow: 1.0, min_height: 0, min_width: 0) {
+                    if ${ state.page() == Page::Detail } {
+                        detail (state, metrics)
+                    } else {
+                        regular_panel (state, metrics)
+                    }
+                }
             }
         }
     }
 }
+
 #[compose]
 fn regular_panel(state: model!(Manager), metrics: Metrics) -> Entity {
     let message = state.clone();

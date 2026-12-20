@@ -118,7 +118,10 @@ pub fn requires_probe(context: &Context) -> bool {
 
 fn probe(scope: &Scope<'_>, context: &Context, settings: &Settings) -> Result<()> {
     require(
-        requires_probe(context),
+        requires_probe(context)
+            || scope.state.is_none()
+                && context.frontend == "retroarch"
+                && context.core_elf_bits == 64,
         "Arcade load check requires an installed ARM64 arcade core",
     )?;
     scope.check()?;
@@ -204,6 +207,28 @@ pub fn single_player(root: &Path, id: &str, original: &Context) -> Result<(Conte
     )
 }
 
+fn registered_cores(context: &Context) -> Vec<String> {
+    crate::platform::content::registered_cores(&context.game_path, &context.frontend)
+        .unwrap_or_default()
+}
+
+pub(crate) fn solo_core(original: &Context, id: &str) -> Result<Context> {
+    if original.core_id == id {
+        return Ok(original.clone());
+    }
+    if let Some(choice) = crate::core_choice::arcade_order(&original.game_path)
+        .iter()
+        .find(|choice| choice.id == id)
+    {
+        return original.with_core(*choice);
+    }
+    require(
+        registered_cores(original).iter().any(|core| core == id),
+        "Device core is not registered for this system",
+    )?;
+    original.with_device_core(id)
+}
+
 fn select(scope: &Scope<'_>, original: &Context) -> Result<(Context, Settings)> {
     let choices = crate::core_choice::arcade_order(&original.game_path);
     if choices.is_empty() || original.frontend != "retroarch" {
@@ -214,9 +239,23 @@ fn select(scope: &Scope<'_>, original: &Context) -> Result<(Context, Settings)> 
         return Ok((original.clone(), snapshot));
     }
     let mut attempts = Vec::new();
-    for choice in choices {
+    let installed = std::iter::once_with(|| {
+        if scope.state.is_some() {
+            return Vec::new();
+        }
+        registered_cores(original)
+            .into_iter()
+            .filter(|id| !choices.iter().any(|choice| choice.id == id))
+            .collect::<Vec<_>>()
+    })
+    .flatten();
+    for id in choices
+        .iter()
+        .map(|choice| choice.id.to_owned())
+        .chain(installed)
+    {
         scope.check()?;
-        let name = match choice.id {
+        let name = match id.as_str() {
             "fbneo" => "FBNeo",
             "fbneo_plus" => "FBNeo Plus",
             _ => "MAME",
@@ -230,17 +269,19 @@ fn select(scope: &Scope<'_>, original: &Context) -> Result<(Context, Settings)> 
             )?;
         }
         let selected = (|| -> Result<(Context, Settings)> {
-            let context = if original.core_id == choice.id {
+            let context = if original.core_id == id {
                 original.clone()
-            } else {
+            } else if let Some(choice) = choices.iter().find(|choice| choice.id == id) {
                 original.with_core(*choice)?
+            } else {
+                original.with_device_core(&id)?
             };
             let snapshot = scope.settings(&context)?;
             probe(scope, &context, &snapshot)?;
             Ok((context, snapshot))
         })();
         scope.check()?;
-        attempts.push(json!({"core_id":choice.id,"loaded":selected.is_ok(),
+        attempts.push(json!({"core_id":id,"loaded":selected.is_ok(),
             "error":selected.as_ref().err().map(|error|error.to_string().chars().take(4096).collect::<String>())}));
         let record = json!({"session_id":scope.id,"attempts":attempts,"origin":selected.as_ref().ok().map(|(context,_)|context.origin())});
         write(&scope.root.join("core-selection.json"), &record)?;
@@ -254,9 +295,13 @@ fn select(scope: &Scope<'_>, original: &Context) -> Result<(Context, Settings)> 
         match selected {
             Ok(value) => return Ok(value),
             Err(error) => {
-                eprintln!("Arcade core {} unavailable: {error}", choice.id);
+                eprintln!("Arcade core {id} unavailable: {error}");
             }
         }
+    }
+    if scope.state.is_none() {
+        eprintln!("Using the configured arcade core: {}", original.core_id);
+        return Ok((original.clone(), scope.settings(original)?));
     }
     Err("本机街机核心均无法加载这份 ROM，请检查游戏文件与 BIOS".into())
 }

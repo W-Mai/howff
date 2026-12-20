@@ -362,6 +362,14 @@ fn live() -> Result<(), String> {
     app.set_theme(palette.theme())
         .map_err(|error| format!("Theme: {error:?}"))?;
     let confirmation = app.audio().ok_or("Audio plugin is unavailable")?;
+    let power_sound = confirmation.clone();
+    let mut power = platform::power::Live::new(render::power(&app));
+    power
+        .model
+        .on_effect(move |tone: &launcher::power::Tone| {
+            sound::play(&power_sound, Some((*tone).into()));
+        })
+        .map_err(|error| format!("Power feedback: {error:?}"))?;
     settings::connect(
         &settings,
         app.audio().ok_or("Audio plugin is unavailable")?,
@@ -378,19 +386,33 @@ fn live() -> Result<(), String> {
     let mut presented_generation = None;
     let mut game_menu_opening = input::GameMenuOpening::default();
     let mut metrics = FrameMetrics::default();
+    let mut sleeping_view = None;
     while !quit.load(Ordering::Relaxed) {
-        status_monitor.present(&device_status);
+        let now = render::now(&app);
+        let passive = platform::power::Live::passive(sleeping_view.as_ref().or(view.as_ref()));
+        if power.supported() {
+            power.model.tick(now, passive);
+        }
+        if let Some(status) = status_monitor.present(&device_status) {
+            power.supply(status, now);
+        }
+        power.wake_before_frame(now);
+        power.performance(passive, now);
         let mut rendered = false;
-        let mut latest = None;
+        let mut latest = sleeping_view.take();
         loop {
             match rx.try_recv() {
                 Ok(next) => {
                     sound.favorite_result(next.library.favorite_change.as_ref());
+                    power.update(&next, now);
                     latest = Some(next);
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
             }
+        }
+        if power.defers_views() {
+            sleeping_view = latest.take();
         }
         if let Some(latest) = latest
             && view.as_ref() != Some(&latest)
@@ -414,7 +436,7 @@ fn live() -> Result<(), String> {
                 return Err(format!("Framebuffer pwrite: {error}"));
             }
             view = Some(latest);
-            next_frame = frame_start + FRAME_INTERVAL;
+            next_frame = frame_start + power.interval(FRAME_INTERVAL);
             if !first_frame_sent {
                 platform::record_init("after_frame", serde_json::json!({}))
                     .map_err(|error| error.to_string())?;
@@ -436,15 +458,18 @@ fn live() -> Result<(), String> {
                 input::send(back)?;
             }
         }
-        if scene.is_some() && !rendered && Instant::now() >= next_frame {
+        if scene.is_some() && !power.standby() && !rendered && Instant::now() >= next_frame {
             let frame_start = Instant::now();
-            next_frame = frame_start + FRAME_INTERVAL;
+            next_frame = frame_start + power.interval(FRAME_INTERVAL);
             render::tick(&mut app)?;
             metrics.record(frame_start, false);
             if let Some(error) = flush_error.borrow_mut().take() {
                 return Err(format!("Framebuffer pwrite: {error}"));
             }
+            rendered = true;
         }
+        let passive = platform::power::Live::passive(sleeping_view.as_ref().or(view.as_ref()));
+        power.frame(rendered, now);
         let Some(generation) = view.as_ref().map(|view| view.input_generation) else {
             thread::sleep(Duration::from_millis(2));
             continue;
@@ -462,9 +487,36 @@ fn live() -> Result<(), String> {
         if let Some(input) = &mut gamepad {
             actions.extend(
                 input
-                    .poll(&launcher, render::now(&app))
+                    .poll(&launcher, power.supported().then_some(&power.model), now)
                     .map_err(|e| e.to_string())?,
             );
+        }
+        let function = gamepad
+            .as_ref()
+            .is_some_and(launcher::input::Input::function);
+        for request in power.poll(function, now).map_err(|e| e.to_string())? {
+            power.frame(false, now);
+            input::send(
+                generation.bind(serde_json::json!({"event":"physical","request":request})),
+            )?;
+        }
+        power.suspend_if_due(passive, now);
+        if power.model.captures() {
+            launcher.cancel();
+            intents.borrow_mut().clear();
+            let wait = if power.standby() || power.model.phase() == launcher::power::Phase::Charging
+            {
+                12
+            } else {
+                2
+            };
+            thread::sleep(Duration::from_millis(wait));
+            continue;
+        }
+        if !actions.is_empty() {
+            power.model.activity(now);
+            power.performance(passive, now);
+            next_frame = next_frame.min(Instant::now() + FRAME_INTERVAL);
         }
         for intent in intents.borrow_mut().drain(..) {
             if intent.generation != generation {
@@ -717,6 +769,26 @@ fn run() -> Result<(), String> {
         }
         #[cfg(all(target_os = "linux", feature = "sound"))]
         [argument] if argument == "--audio-probe" => sound::probe(),
+        #[cfg(target_os = "linux")]
+        [mode] if mode == "--game-power-hardware" => {
+            platform::game_power::worker().map_err(|error| error.to_string())
+        }
+        #[cfg(target_os = "linux")]
+        [mode, path, width, height] if mode == "--game-surface" => {
+            let width = width.parse().map_err(|_| "Invalid overlay width")?;
+            let height = height.parse().map_err(|_| "Invalid overlay height")?;
+            render::ingame::run(Path::new(path), width, height, None)
+        }
+        #[cfg(target_os = "linux")]
+        [mode, path, width, height, title, paired, descriptor] if mode == "--game-overlay" => {
+            let width = width.parse().map_err(|_| "Invalid overlay width")?;
+            let height = height.parse().map_err(|_| "Invalid overlay height")?;
+            let descriptor = descriptor
+                .parse()
+                .map_err(|_| "Invalid overlay descriptor")?;
+            let control = render::ingame::Control::open(descriptor, title.clone(), paired == "1")?;
+            render::ingame::run(Path::new(path), width, height, Some(control))
+        }
         [mode, input, output] if mode == "--snapshot" => {
             snapshot(Path::new(input), Path::new(output), None, [640, 480])
         }

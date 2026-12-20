@@ -54,7 +54,11 @@ impl ContentPaths {
     pub fn roots_for(&self, kind: ArtworkKind) -> Vec<PathBuf> {
         self.artwork_sources
             .iter()
-            .filter(|source| source.kind == kind)
+            .filter(|source| {
+                source.kind == kind
+                    || kind == ArtworkKind::SavePreview
+                        && matches!(source.kind, ArtworkKind::Rom | ArtworkKind::FrontendConfig)
+            })
             .map(|source| PathBuf::from(source.root))
             .collect()
     }
@@ -106,7 +110,14 @@ mod tests {
         assert!(paths.roots_for(ArtworkKind::Metadata).is_empty());
         assert_eq!(
             paths.roots_for(ArtworkKind::SavePreview),
-            ["/opt/howff/saves/backups"].map(PathBuf::from)
+            [
+                "/roms",
+                "/roms2",
+                "/opt/howff/saves/backups",
+                "/home/ark/.config/retroarch",
+                "/home/ark/.config/retroarch32",
+            ]
+            .map(PathBuf::from)
         );
         assert!(
             paths

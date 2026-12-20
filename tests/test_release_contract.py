@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import build_howff_gui as gui  # noqa: E402
+import build_retroarch_overlay as overlay  # noqa: E402
 
 
 class ReleaseContract(unittest.TestCase):
@@ -29,6 +30,7 @@ class ReleaseContract(unittest.TestCase):
                             "native/netplay_compression/",
                             "native/home_input/",
                             "native/owned_cores/",
+                            "native/retroarch_overlay/",
                             "gui/nearby/",
                         )
                     )
@@ -100,6 +102,24 @@ class ReleaseContract(unittest.TestCase):
                 self.assertFalse(path.is_absolute())
                 self.assertNotIn("..", path.parts)
                 self.assertTrue((ROOT / path).is_file())
+
+    def test_game_frontends_match_the_exported_sources_and_license(self):
+        assets = ROOT / "build/assets"
+        sources = json.loads((ROOT / "release/release-sources.json").read_text())
+        records = {item["target"]: item for item in sources["game_overlay"]}
+        self.assertEqual(set(records), set(overlay.ARCHITECTURES))
+        for target, (name, *_) in overlay.ARCHITECTURES.items():
+            path = assets / "assets/retroarch" / name
+            binary = overlay.validated_frontend(path, target)
+            self.assertEqual(overlay.record(binary, target), records[target])
+            self.assertEqual(
+                json.loads(path.with_name(name + "-build.json").read_text()),
+                records[target],
+            )
+        self.assertEqual(
+            (assets / "licenses/retroarch-COPYING.txt").read_bytes(),
+            (ROOT / "docs/licenses/retroarch-COPYING.txt").read_bytes(),
+        )
 
     def test_game_probe_is_a_separate_executable_asset_with_build_metadata(self):
         manifest = json.loads((ROOT / "release/manifest.json").read_text())

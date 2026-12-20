@@ -23,7 +23,7 @@ pub(super) fn room(
     network: bool,
 ) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1.0, min_height: 0, row_gap: metrics.gap, container: true) {
             Column (grow: 1.0, min_height: 0) {
                 Column (
                     grow: 1.0,
@@ -265,8 +265,6 @@ fn network_action(state: model!(DisplayState), metrics: Metrics, index: usize) -
                     ${
                         if index == 0 {
                             state.host_button()
-                        } else if state.confirming_disconnect() {
-                            "确认断开".into()
                         } else {
                             "断开组网".into()
                         }

@@ -30,6 +30,7 @@ enum Event {
     Management(howff_menu::management::Request, f64),
     Configuration(howff_menu::configuration::Request, f64),
     Saves(howff_menu::saves::Request, f64),
+    Physical(howff_menu::power::Input, f64),
     FrameReady,
     Eof,
     Status(u64, Value),
@@ -49,7 +50,8 @@ impl Event {
             | Self::Wifi(..)
             | Self::Management(..)
             | Self::Configuration(..)
-            | Self::Saves(..) => true,
+            | Self::Saves(..)
+            | Self::Physical(..) => true,
             Self::FrameReady
             | Self::Eof
             | Self::Status(..)
@@ -271,6 +273,7 @@ impl MenuSession {
                     controller.configuration_request(request);
                     None
                 }
+                Ok(Some(Event::Physical(input, _))) => controller.physical(input),
                 Ok(Some(Event::Management(request, _))) => controller.management_request(request),
                 Ok(Some(Event::Wifi(request, _))) => {
                     controller.wifi_request(request);
@@ -571,7 +574,8 @@ impl MenuSession {
                         | Event::Management(_, _)
                         | Event::Wifi(_, _)
                         | Event::Configuration(_, _)
-                        | Event::Saves(_, _),
+                        | Event::Saves(_, _)
+                        | Event::Physical(_, _),
                     )) => {}
                     Ok(None) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(error) => return Err(error.into()),

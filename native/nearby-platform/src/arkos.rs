@@ -42,6 +42,7 @@ pub mod application {
         SUPPLICANT: Program = "assets/wpa_supplicant";
         THEME: Configuration = "ui-theme";
         SOUND: Configuration = "ui-sound.json";
+        POWER: Configuration = "ui-power.json";
         HOME_PREFERENCE: Configuration = "launcher-home.json";
         IDENTITY: Personal = "identity.json";
         PRIVATE_KEY: Personal = "identity.pk8";
@@ -66,6 +67,7 @@ pub mod runtime {
     use super::*;
     locations! { "run/howff";
         UI: Runtime = "ui";
+        CPU_LIMIT: Runtime = "ui/cpu-limit.json";
         SESSION: Runtime = "session.json";
         WIFI_OPERATION: Runtime = "wifi-operation.json";
         TOOL_OWNER: Runtime = "tool-owner.json";
@@ -289,6 +291,7 @@ application::PLUGINS	/opt/howff/plugins
 application::PRIVATE_KEY	/opt/howff/identity.pk8
 application::SAVE_BACKUPS	/opt/howff/saves/backups
 application::SOUND	/opt/howff/ui-sound.json
+application::POWER	/opt/howff/ui-power.json
 application::SUPPLICANT	/opt/howff/assets/wpa_supplicant
 application::THEME	/opt/howff/ui-theme
 application::UPDATES	/opt/howff/.updates
@@ -309,6 +312,7 @@ home::ES_SETTINGS	/home/ark/.emulationstation/es_settings.cfg
 home::ES_SYSTEMS	/home/ark/.emulationstation/es_systems.cfg
 home::RETROARCH	/home/ark/.config/retroarch
 home::RETROARCH32	/home/ark/.config/retroarch32
+runtime::CPU_LIMIT	/run/howff/ui/cpu-limit.json
 runtime::HOME_OWNER	/run/howff/home-owner.json
 runtime::HOME_RETURN	/run/howff/home-return-original.json
 runtime::SESSION	/run/howff/session.json

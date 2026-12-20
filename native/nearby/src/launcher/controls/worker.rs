@@ -94,9 +94,68 @@ impl Drop for Worker {
 pub(crate) struct Controls {
     worker: Option<Worker>,
     error: Option<String>,
+    pub policy: howff_menu::power::Policy,
+    side: Option<(SystemLevel, u64)>,
 }
 
 impl Controls {
+    pub fn initialize(&mut self) {
+        self.policy = crate::system::read(howff_platform::arkos::application::POWER.path())
+            .unwrap_or_default();
+        self.refresh();
+    }
+
+    pub fn cycle_idle(&mut self, suspend: bool) -> Result<()> {
+        let mut policy = self.policy;
+        let slot = if suspend {
+            &mut policy.suspend_after
+        } else {
+            &mut policy.lock_after
+        };
+        let choices: &[Option<u64>] = if suspend {
+            &[
+                None,
+                Some(howff_menu::power::DEFAULT_SUSPEND_DELAY),
+                Some(180),
+                Some(300),
+                Some(600),
+            ]
+        } else {
+            &[None, Some(120), Some(300)]
+        };
+        let index = choices.iter().position(|value| value == slot).unwrap_or(0);
+        *slot = choices[(index + 1) % choices.len()];
+        crate::system::write(howff_platform::arkos::application::POWER.path(), &policy)?;
+        self.policy = policy;
+        Ok(())
+    }
+
+    pub fn side_adjust(&mut self, control: SystemLevel, increase: bool) -> Result<()> {
+        self.adjust(control, increase)?;
+        let sequence = self
+            .side
+            .map_or(1, |(_, sequence)| sequence.wrapping_add(1));
+        self.side = Some((control, sequence));
+        Ok(())
+    }
+
+    pub fn side_reading(&self) -> Option<howff_menu::power::Reading> {
+        let (control, sequence) = self.side?;
+        let worker = self.worker.as_ref()?;
+        let state = worker.shared.0.lock().ok()?;
+        let index = control.index();
+        let current = state.readings[index].as_ref()?.as_ref().ok()?;
+        Some(howff_menu::power::Reading {
+            sequence,
+            control,
+            level: Level::new(
+                control,
+                Some(current.value),
+                current.muted,
+                state.targets[index].is_some(),
+            ),
+        })
+    }
     pub fn refresh(&mut self) {
         if self.worker.is_none() {
             match Worker::start(Hardware) {
@@ -255,6 +314,7 @@ mod tests {
                 .unwrap(),
             ),
             error: None,
+            ..Controls::default()
         };
         controls.refresh();
         wait(|| controls.items()[0].enabled());
@@ -300,6 +360,7 @@ mod tests {
                 .unwrap(),
             ),
             error: None,
+            ..Controls::default()
         };
         controls.refresh();
         wait(|| controls.items()[0].enabled());

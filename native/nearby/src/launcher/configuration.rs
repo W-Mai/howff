@@ -29,21 +29,12 @@ pub(super) fn read_save_paths(entry: &Entry) -> Result<(crate::context::Context,
 
 fn read_document(entry: &Entry, options: bool) -> Result<(crate::context::Context, Snapshot)> {
     crate::configuration::recover()?;
-    let context = super::recipes::configuration_context(entry.path())?;
-    // Use the same content-verified arcade selection as ordinary launch.
-    let context = if crate::core_choice::arcade_order(entry.path()).is_empty() {
-        context
-    } else {
-        let id = crate::system::random_id()?;
-        let root = arkos::transient::CONFIGURATION.path().join(&id);
-        crate::system::mkdir(&root)?;
-        let result = crate::arcade::single_player(&root, &id, &context);
-        let stopped = crate::arcade::stop_launch(&root, &id);
-        let cleaned = std::fs::remove_dir_all(&root);
-        let (selected, _) = result?;
-        stopped?;
-        cleaned?;
-        selected
+    let cached = (!options)
+        .then(|| crate::saves::resume::Status::cached(entry.path())?.resolved_context())
+        .flatten();
+    let context = match cached {
+        Some(context) => context,
+        None => choose_configuration_context(entry, options)?,
     };
     let env = Snapshot::environment(&context)?;
     let document = Document {
@@ -77,6 +68,27 @@ fn read_document(entry: &Entry, options: bool) -> Result<(crate::context::Contex
         snapshot.lock_options(policy);
     }
     Ok((context, snapshot))
+}
+
+fn choose_configuration_context(entry: &Entry, options: bool) -> Result<crate::context::Context> {
+    let context = super::recipes::configuration_context(entry.path())?;
+    let order = crate::core_choice::arcade_order(&context.game_path);
+    if !options {
+        return Ok(crate::launch::last_arcade_core(&context, order).unwrap_or(context));
+    }
+    if order.is_empty() {
+        return Ok(context);
+    }
+    let id = crate::system::random_id()?;
+    let root = arkos::transient::CONFIGURATION.path().join(&id);
+    crate::system::mkdir(&root)?;
+    let result = crate::arcade::single_player(&root, &id, &context);
+    let stopped = crate::arcade::stop_launch(&root, &id);
+    let cleaned = std::fs::remove_dir_all(&root);
+    let (selected, _) = result?;
+    stopped?;
+    cleaned?;
+    Ok(selected)
 }
 
 fn worker(incoming: Receiver<Work>, outgoing: SyncSender<(View, bool)>) {

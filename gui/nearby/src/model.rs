@@ -86,8 +86,8 @@ pub struct View {
     pub network_only: bool,
     #[serde(default)]
     pub connected: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub confirm_disconnect: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disconnect_confirmation: Option<usize>,
     #[serde(default)]
     pub local_address: String,
     #[serde(default)]
@@ -332,8 +332,12 @@ pub struct LauncherView {
     pub overlay_kind: String,
     pub notice: String,
     pub items: Vec<LauncherItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirmation: Option<howff_menu::MenuConfirmation>,
     pub selected: usize,
     pub retained: bool,
+    pub power: howff_menu::power::Policy,
+    pub side_level: Option<howff_menu::power::Reading>,
     pub details: Option<howff_menu::details::View>,
     pub wifi: Option<howff_menu::wifi::View>,
     pub management: Option<howff_menu::management::View>,
@@ -345,8 +349,14 @@ pub use howff_menu::{MenuAction, MenuItem as LauncherItem};
 impl LauncherView {
     #[cfg(any(target_os = "linux", test))]
     pub fn selected_action(&self) -> Option<MenuAction> {
-        self.items
-            .get(self.selected)
+        let (items, selected) = self
+            .confirmation
+            .as_ref()
+            .map_or((&self.items, self.selected), |confirmation| {
+                (&confirmation.items, confirmation.selected)
+            });
+        items
+            .get(selected)
             .filter(|item| self.enabled && !self.overlay.is_empty() && item.enabled())
             .map(|item| item.action)
     }

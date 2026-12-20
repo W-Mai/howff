@@ -53,6 +53,21 @@ fn create_panel(
 
 #[compose]
 pub(super) fn panel_contents(state: model!(Editor), metrics: Metrics) -> Entity {
+    ui! {
+        Column (grow: 1.0, min_width: 0, min_height: 0) {
+            walk ${ Some(state.section() == Section::Confirm) } with confirm by confirm {
+                if confirm {
+                    View (grow: 1.0, min_height: 0, min_width: 0)
+                } else {
+                    editor_contents (state, metrics)
+                }
+            }
+        }
+    }
+}
+
+#[compose]
+fn editor_contents(state: model!(Editor), metrics: Metrics) -> Entity {
     let identity = state.clone();
     let scope = state.clone();
     let status = state.clone();

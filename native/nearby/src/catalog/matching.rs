@@ -131,6 +131,7 @@ struct LocalMatch<'a> {
     library: PathBuf,
     roots: Vec<PathBuf>,
     title: String,
+    advertised: &'a str,
 }
 
 impl LocalMatch<'_> {
@@ -169,26 +170,26 @@ impl LocalMatch<'_> {
     }
 
     fn context(&self, path: &Path) -> Option<Context> {
-        context::parse_selected(
-            &self.profile.frontend,
+        context::parse_for_room(
             &[
                 "-L".into(),
                 self.library.to_string_lossy().into(),
                 path.to_string_lossy().into(),
             ],
-            false,
+            self.room,
+            self.profile,
         )
-        .and_then(|context| {
-            context.check_match(self.room, self.profile)?;
-            Ok(context)
-        })
         .ok()
     }
 
     fn row(&self, name: &str, matches: bool, context: Option<Context>) -> Result<Candidate> {
+        let context = context.map(|game| game.with_title(name, self.advertised));
         Ok(Candidate {
             key: crate::system::random_id()?,
-            name: crate::flow::label(name),
+            name: context
+                .as_ref()
+                .map(|game| game.title.clone())
+                .unwrap_or_else(|| crate::flow::label(name)),
             detail: if context.is_some() {
                 format!("{} · 游戏内容匹配", self.core.identity.name)
             } else if matches {
@@ -240,6 +241,7 @@ fn find(
         library,
         roots: crate::platform::content::roots()?,
         title: room.room().content.title.to_lowercase(),
+        advertised: state.room.game_title(),
     };
     check(state)?;
     let mut matched_preview = None;

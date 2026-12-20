@@ -11,6 +11,8 @@ fi
 nearby_arguments=$(mktemp /tmp/nearby-arguments.XXXXXX) || exit 1
 if [ -n "${HOWFF_SAVE_TICKET:-}" ]; then
   set -- "--howff-save-ticket=$HOWFF_SAVE_TICKET" "$@"
+elif [ "${HOWFF_AUTO_RESUME:-}" = "1" ]; then
+  set -- "--howff-auto-resume" "$@"
 fi
 if sudo -n @HOWFF_BINARY@ resolve-launch --frontend "$emulator" -- "$@" > "$nearby_arguments"; then
   nearby_launch=()
@@ -30,13 +32,17 @@ nearby_launch_id=${nearby_launch[0]}
 emulator=${nearby_launch[1]}
 nearby_runtime=${nearby_launch[2]}
 set -- "${nearby_launch[@]:3}"
-trap 'nearby_status=$?; sudo -n @HOWFF_BINARY@ launch-end "$nearby_launch_id"; exit "$nearby_status"' EXIT
+trap 'nearby_status=$?; sudo -n @HOWFF_BINARY@ launch-end "$nearby_launch_id" "$nearby_status"; exit "$nearby_status"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 howff_launch_frontend() {
   if [ -n "$nearby_runtime" ]; then
-    LD_LIBRARY_PATH="$nearby_runtime${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" @FRONTEND_DIRECTORY@/"${emulator}" "$@"
-  else
-    @FRONTEND_DIRECTORY@/"${emulator}" "$@"
+    local LD_LIBRARY_PATH="$nearby_runtime${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LD_LIBRARY_PATH
   fi
+  if [ -n "${HOWFF_AUTO_RESUME:-}" ]; then
+    HOWFF_GAME_LAUNCH_ID="$nearby_launch_id" @HOWFF_BINARY@ run-game-overlay solo @FRONTEND_DIRECTORY@/"${emulator}" -- "$@"
+    return $?
+  fi
+  @FRONTEND_DIRECTORY@/"${emulator}" "$@"
 }

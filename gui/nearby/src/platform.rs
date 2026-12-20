@@ -1,3 +1,5 @@
+pub(crate) mod game_power;
+pub mod power;
 pub mod status;
 
 use crate::model::Action;

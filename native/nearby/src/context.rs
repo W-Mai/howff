@@ -20,9 +20,12 @@ pub struct Context {
     pub frontend: String,
     pub frontend_path: PathBuf,
     pub frontend_sha256: String,
+    #[serde(default)]
+    pub overlay_frontend: bool,
     pub core_id: String,
     pub core_path: PathBuf,
     pub game_path: PathBuf,
+    /// Presentation only. Content matching and save paths use identity and game_path.
     pub title: String,
     pub identity: GameIdentity,
     pub core_sha256: String,
@@ -358,6 +361,15 @@ fn replace_core(args: &[String], path: &Path) -> Vec<String> {
 }
 
 pub(crate) fn parse_selected(frontend: &str, args: &[String], adapt: bool) -> Result<Context> {
+    parse_with_frontend(frontend, args, adapt, true)
+}
+
+fn parse_with_frontend(
+    frontend: &str,
+    args: &[String],
+    adapt: bool,
+    allow_overlay: bool,
+) -> Result<Context> {
     let mut frontend = frontend.to_owned();
     let mut args = args.to_vec();
     let mut core = inspect(Path::new(&library_argument(&args)?), &frontend)?;
@@ -388,6 +400,13 @@ pub(crate) fn parse_selected(frontend: &str, args: &[String], adapt: bool) -> Re
     if adapt {
         for choice in crate::core_choice::core_order(&game_path) {
             let path = resolve_core(choice.frontend, choice.id)?;
+            if choice.frontend == frontend && path == core.path {
+                if core.supported {
+                    args = replace_core(&args, &path);
+                    break;
+                }
+                continue;
+            }
             if let Ok(candidate) = inspect(&path, choice.frontend)
                 && candidate.supported
             {
@@ -422,10 +441,18 @@ pub(crate) fn parse_selected(frontend: &str, args: &[String], adapt: bool) -> Re
         frontend_path.parent() == Some(frontend_root.as_path()),
         "Frontend is outside the installed registry",
     )?;
-    let frontend_key = frontend_key(&frontend_path)?;
-    let version = frontend_version(&frontend, &frontend_path)?;
-    let frontend_sha256 =
-        frontend_digest(&frontend, &frontend_path, &version, &frontend_key, adapt)?;
+    let companion = allow_overlay
+        .then(|| crate::game_overlay::companion(&frontend_path))
+        .flatten();
+    let binary = companion.as_deref().unwrap_or(&frontend_path);
+    let cache_name = if companion.is_some() {
+        format!("{frontend}-overlay")
+    } else {
+        frontend.clone()
+    };
+    let frontend_key = frontend_key(binary)?;
+    let version = frontend_version(&cache_name, binary)?;
+    let frontend_sha256 = frontend_digest(&cache_name, binary, &version, &frontend_key, adapt)?;
     let link_mode = crate::handheld_link::select(&core.identity.id);
     let supported = core.supported
         && (!(crate::handheld_link::preferred(&game_path).is_some()
@@ -441,6 +468,7 @@ pub(crate) fn parse_selected(frontend: &str, args: &[String], adapt: bool) -> Re
     Ok(Context {
         frontend,
         frontend_sha256,
+        overlay_frontend: companion.is_some(),
         frontend_path,
         core_id: core.identity.id,
         core_path: core.path,
@@ -454,6 +482,21 @@ pub(crate) fn parse_selected(frontend: &str, args: &[String], adapt: bool) -> Re
         link_mode,
         argv: args,
     })
+}
+
+pub(crate) fn parse_for_room(
+    args: &[String],
+    room: &VerifiedRoom,
+    profile: &Profile,
+) -> Result<Context> {
+    let local = parse_selected(&profile.frontend, args, false)?;
+    let local = if local.overlay_frontend && local.frontend_sha256 != profile.frontend_sha256 {
+        parse_with_frontend(&profile.frontend, args, false, false)?
+    } else {
+        local
+    };
+    local.check_match(room, profile)?;
+    Ok(local)
 }
 
 impl Context {
@@ -475,6 +518,16 @@ impl Context {
         crate::owned_core::source(&self.frontend, &self.core_id, &self.core_path)
     }
 
+    pub(crate) fn with_title(mut self, local: &str, advertised: &str) -> Self {
+        self.title = crate::catalog::metadata::game_title(&self.game_path, local, advertised);
+        self
+    }
+
+    pub(crate) fn with_advertised_title(mut self, advertised: &str) -> Self {
+        self.title = crate::catalog::metadata::game_title(&self.game_path, &self.title, advertised);
+        self
+    }
+
     pub fn with_core(&self, choice: crate::core_choice::Choice) -> Result<Self> {
         let path = resolve_core(choice.frontend, choice.id)?;
         let args = replace_core(&self.argv, &path);
@@ -485,8 +538,19 @@ impl Context {
                 && selected.identity.content.same_bytes(&self.identity.content),
             "Selected core interprets different local content or lacks Netplay support",
         )?;
-        Ok(selected)
+        Ok(selected.with_title(&self.title, ""))
     }
+    pub(crate) fn with_device_core(&self, id: &str) -> Result<Self> {
+        let path = resolve_core(&self.frontend, id)?;
+        let selected = parse_selected(&self.frontend, &replace_core(&self.argv, &path), false)?;
+        require(
+            selected.game_path == self.game_path
+                && selected.identity.content.same_bytes(&self.identity.content),
+            "Device core interprets different local content",
+        )?;
+        Ok(selected.with_title(&self.title, ""))
+    }
+
     pub fn key(&self) -> Value {
         json!([
             self.identity.frontend_version,
@@ -496,7 +560,9 @@ impl Context {
         ])
     }
     pub fn revalidate(&self) -> Result<()> {
-        let current = parse_selected(&self.frontend, &self.argv, false)?;
+        let current =
+            parse_with_frontend(&self.frontend, &self.argv, false, self.overlay_frontend)?
+                .with_title(&self.title, "");
         require(
             current == *self && self.supported,
             "Prepared local identities changed or are unsupported",
@@ -517,13 +583,12 @@ impl Context {
         room.room().core.validate()?;
         let path = resolve_core(&profile.frontend, &profile.core_id)?;
         let args = replace_core(&self.argv, &path);
-        let matched = parse_selected(&profile.frontend, &args, false)?;
+        let matched = parse_for_room(&args, room, profile)?;
         require(
             matched.game_path == self.game_path,
             "Corresponding installed game, core or frontend differs",
         )?;
-        matched.check_match(room, profile)?;
-        Ok(matched)
+        Ok(matched.with_title(&self.title, ""))
     }
 
     pub(crate) fn check_match(&self, room: &VerifiedRoom, profile: &Profile) -> Result<()> {

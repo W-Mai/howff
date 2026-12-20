@@ -263,6 +263,21 @@ pub fn finish() -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn registered_cores(game: &Path, frontend: &str) -> Result<Vec<String>> {
+    Ok(crate::platform::content::recipe_systems()?
+        .into_iter()
+        .filter(|system| game.starts_with(&system.path) && system.accepts(game))
+        .max_by_key(|system| system.path.components().count())
+        .and_then(|system| {
+            system
+                .emulators
+                .into_iter()
+                .find(|entry| entry.name == frontend)
+        })
+        .map(|entry| entry.cores)
+        .unwrap_or_default())
+}
+
 pub(crate) fn recipe(path: &Path) -> Result<Launch> {
     let path = path.canonicalize()?;
     require(path.is_file(), "Game file is unavailable")?;

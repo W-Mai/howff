@@ -12,12 +12,16 @@ use crate::{Result, require};
 
 const BASE: &str = arkos::transient::LAUNCH.as_str();
 
-fn path(id: &str) -> Result<PathBuf> {
+pub(crate) fn path(id: &str) -> Result<PathBuf> {
     require(crate::protocol::hex(id, 32), "Invalid launch identity")?;
     Ok(Path::new(BASE).join(id))
 }
 
 pub fn finish(id: &str) -> Result<()> {
+    finish_run(id, false)
+}
+
+pub fn finish_run(id: &str, exited_cleanly: bool) -> Result<()> {
     require(
         unsafe { libc::geteuid() } == 0,
         "Launch cleanup requires root",
@@ -31,6 +35,9 @@ pub fn finish(id: &str) -> Result<()> {
         metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0,
         "Launch directory ownership differs",
     )?;
+    if exited_cleanly && let Err(error) = crate::saves::resume::complete(&directory) {
+        let _ = crate::menu::log(json!({"resume_save_error":error.to_string()}));
+    }
     crate::arcade::stop_launch(&directory, id)?;
     fs::remove_dir_all(directory)?;
     Ok(())
@@ -77,9 +84,9 @@ fn options(
     context: &Context,
     directory: &Path,
     settings: &crate::game::Settings,
-) -> Result<Option<PathBuf>> {
+) -> Result<PathBuf> {
     let overrides = crate::core_choice::solo_options(&context.game_path, &context.core_id);
-    let mut controls = String::new();
+    let mut controls = String::from("savestate_thumbnail_enable = \"true\"\n");
     if let Some(overrides) = overrides {
         let file = directory.join("core-options.cfg");
         private_write(
@@ -95,19 +102,49 @@ fn options(
     if let Some(entry) = crate::owned_core::by_path(&context.core_path, &context.frontend) {
         controls.push_str(&entry.frontend_configuration(directory)?);
     }
-    if controls.is_empty() {
-        Ok(None)
-    } else {
-        let config = directory.join("launch.cfg");
-        private_write(&config, controls.as_bytes())?;
-        fs::set_permissions(&config, fs::Permissions::from_mode(0o644))?;
-        Ok(Some(config))
+    let config = directory.join("launch.cfg");
+    private_write(&config, controls.as_bytes())?;
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o644))?;
+    Ok(config)
+}
+
+fn last_selection_path() -> PathBuf {
+    arkos::application::LOGS
+        .path()
+        .join("last-single-player-selection.json")
+}
+
+pub(crate) fn last_arcade_core(
+    current: &crate::context::Context,
+    choices: &[crate::core_choice::Choice],
+) -> Option<crate::context::Context> {
+    if choices.is_empty() {
+        return None;
     }
+    let previous: serde_json::Value = crate::system::read(&last_selection_path()).ok()?;
+    if previous["game_path"].as_str()? != current.game_path.to_str()? {
+        return None;
+    }
+    let id = previous["core_id"].as_str()?;
+    if id == current.core_id {
+        return None;
+    }
+    let selected = crate::arcade::solo_core(current, id).ok()?;
+    (previous["core_sha256"].as_str()? == selected.core_sha256
+        && previous["frontend"].as_str()? == selected.frontend)
+        .then_some(selected)
 }
 
 pub fn resolve(frontend: &str, args: &[String]) -> Result<()> {
     let mut arguments = args.to_vec();
+    let automatic = arguments
+        .first()
+        .is_some_and(|arg| arg == "--howff-auto-resume");
+    if automatic {
+        arguments.remove(0);
+    }
     let save_ticket = crate::saves::launch::take(&mut arguments)?;
+    let howff_game = automatic || save_ticket.is_some();
     let args = &arguments;
     require(
         unsafe { libc::geteuid() } == 0,
@@ -150,27 +187,41 @@ pub fn resolve(frontend: &str, args: &[String]) -> Result<()> {
     fs::create_dir(&directory)?;
     scope.created = true;
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
-    let (mut context, settings) = crate::arcade::single_player(&directory, &scope.id, &initial)?;
+    let saved_arcade = match save_ticket.as_deref() {
+        Some(id) => crate::saves::launch::selected_arcade(id, &initial)?,
+        None => None,
+    };
+    let (mut context, settings) = match saved_arcade {
+        Some(context) => {
+            let settings = crate::game::solo_settings(&context)?;
+            (context, settings)
+        }
+        None => crate::arcade::single_player(&directory, &scope.id, &initial)?,
+    };
     if let Some(id) = save_ticket {
         crate::session::try_while_idle(|| {
             crate::saves::launch::apply(&id, &mut context, &settings, &directory)
         })?;
+    } else if automatic && crate::session::require_idle().is_ok() {
+        crate::session::try_while_idle(|| {
+            crate::saves::resume::prepare(&mut context, &settings, &directory)
+        })?;
     }
     let runtime = crate::core_runtime::directory(&context.core_id, context.core_elf_bits)?
         .unwrap_or_default();
-    if let Some(config) = options(&context, &directory, &settings)? {
-        append_configuration(&mut context.argv, &config)?;
+    let config = options(&context, &directory, &settings)?;
+    append_configuration(&mut context.argv, &config)?;
+    if howff_game
+        && context.overlay_frontend
+        && let Err(error) = crate::game_overlay::prepare_saves(&context, &directory)
+    {
+        let _ = crate::menu::log(json!({"in_game_save_context_error":error.to_string()}));
     }
     let record = json!({"launch_id":scope.id,"core_id":context.core_id,"core_sha256":context.core_sha256,
         "origin":context.origin(),"game_path":context.game_path,"frontend":context.frontend});
     write(&directory.join("selection.json"), &record)?;
     mkdir(arkos::application::LOGS.path())?;
-    write(
-        &arkos::application::LOGS
-            .path()
-            .join("last-single-player-selection.json"),
-        &record,
-    )?;
+    write(&last_selection_path(), &record)?;
     let mut output = std::io::stdout().lock();
     for arg in [&scope.id, &context.frontend, &runtime]
         .into_iter()

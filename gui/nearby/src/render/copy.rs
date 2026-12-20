@@ -97,9 +97,6 @@ pub(super) fn phase(view: &View) -> Phase {
 }
 
 pub(super) fn headline(view: &View) -> &str {
-    if view.manages_network() && view.confirm_disconnect {
-        return "断开组网？";
-    }
     match phase(view) {
         Phase::ResolvingGame => "正在查找本机游戏",
         Phase::SelectingGame => "选择对应游戏",
@@ -127,9 +124,6 @@ pub(super) fn headline(view: &View) -> &str {
 }
 
 pub(super) fn next_step(view: &View) -> &str {
-    if view.manages_network() && view.confirm_disconnect {
-        return "断开后将恢复原 Wi-Fi";
-    }
     if view.network_only {
         return match phase(view) {
             Phase::ResolvingGame | Phase::SelectingGame => "正在查找对应游戏",
@@ -185,9 +179,6 @@ pub(super) fn next_step(view: &View) -> &str {
 
 pub(super) fn button_text(view: &View) -> &str {
     if view.manages_network() {
-        if view.confirm_disconnect {
-            return "保留连接";
-        }
         return if view.return_to_launcher {
             "返回首页"
         } else {

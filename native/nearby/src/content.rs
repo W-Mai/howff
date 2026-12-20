@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
+use ring::digest::{Context, SHA256};
 
 use crate::protocol::{ContentIdentity, MAX_CONTENT};
 use crate::{Result, require};
@@ -22,7 +22,7 @@ pub fn confined(path: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
 
 pub fn digest(path: &Path) -> Result<String> {
     let mut stream = File::open(path)?;
-    let mut hash = Sha256::new();
+    let mut hash = Context::new(&SHA256);
     let mut block = [0u8; 65536];
     loop {
         let length = stream.read(&mut block)?;
@@ -31,11 +31,20 @@ pub fn digest(path: &Path) -> Result<String> {
         }
         hash.update(&block[..length]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex_digest(hash))
+}
+
+fn hex_digest(hash: Context) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(64);
+    for byte in hash.finish().as_ref() {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
 }
 
 fn identity(title: String, mut stream: impl Read) -> Result<ContentIdentity> {
-    let mut hash = Sha256::new();
+    let mut hash = Context::new(&SHA256);
     let mut crc = crc32fast::Hasher::new();
     let mut size = 0;
     let mut block = [0u8; 65536];
@@ -51,7 +60,7 @@ fn identity(title: String, mut stream: impl Read) -> Result<ContentIdentity> {
     }
     let result = ContentIdentity {
         title,
-        sha256: format!("{:x}", hash.finalize()),
+        sha256: hex_digest(hash),
         size,
         crc32: crc.finalize(),
     };

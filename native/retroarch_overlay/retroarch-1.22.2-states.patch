@@ -1,0 +1,23 @@
+--- a/tasks/task_save.c
++++ b/tasks/task_save.c
+@@ -503,0 +504,5 @@
++#ifdef __linux__
++#include "../howff_game_control.h"
++#include "../howff_game_save.inc"
++#endif
++
+@@ -1108,0 +1114,3 @@
++#ifdef __linux__
++   howff_control_state_loaded(load_data->path, true);
++#endif
+@@ -1114,0 +1123,3 @@
++#ifdef __linux__
++   howff_control_state_loaded(load_data->path, false);
++#endif
+@@ -1595 +1606,5 @@
+-   task_queue_push(task);
++   if (!task_queue_push(task))
++   {
++      task_free_title(task);
++      goto error;
++   }

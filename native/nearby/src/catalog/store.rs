@@ -90,6 +90,17 @@ struct Cached {
 // One bounded snapshot per menu process. Radio workers share the disk snapshot.
 static CACHED: Mutex<Option<Cached>> = Mutex::new(None);
 
+/// A visual hint must not open another catalog or trigger a disk scan.
+pub(crate) fn cached_artwork(path: &Path) -> Option<PathBuf> {
+    let cache = CACHED.lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .as_ref()?
+        .index
+        .entry(path)?
+        .image()
+        .map(Path::to_path_buf)
+}
+
 pub(super) fn load(path: &Path, roots: &[PathBuf], platforms: &[Entry]) -> Option<Arc<Index>> {
     let mut cache = CACHED.lock().unwrap_or_else(|error| error.into_inner());
     let stamp = Stamp::read(path);

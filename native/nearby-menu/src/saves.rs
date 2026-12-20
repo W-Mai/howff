@@ -78,6 +78,7 @@ impl Record {
                     && self.bytes <= 256 * 1024 * 1024
             }
             Operation::Start => self.kind == Kind::Sram,
+            Operation::Fresh => self.kind == Kind::State && self.slot == Some(-1),
         }
     }
 }
@@ -89,6 +90,7 @@ pub enum Operation {
     Restore,
     Load,
     Start,
+    Fresh,
 }
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Document {

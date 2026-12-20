@@ -136,6 +136,9 @@ impl Snapshot {
             ),
         }
     }
+    pub(crate) fn enabled(&self, name: &str) -> bool {
+        yes(&self.configs[0], name, false)
+    }
     pub fn load(
         env: Environment,
         document: Document,

@@ -1,5 +1,6 @@
 use super::LauncherHandle;
 use super::controls::{self, Controls};
+use super::power::{Key, PowerHandle};
 use crate::model::Action;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
@@ -18,6 +19,7 @@ pub struct Input {
     dropped: bool,
     controls: Controls,
     axes: Vec<(u16, i32, i32)>,
+    directions: [Option<Action>; 5],
 }
 
 impl Input {
@@ -39,6 +41,7 @@ impl Input {
             dropped: false,
             controls: Controls::default(),
             axes: Vec::new(),
+            directions: [None; 5],
         };
         result.resync()?;
         Ok(Some(result))
@@ -58,6 +61,7 @@ impl Input {
             .filter(|code| bits[usize::from(*code) / 8] & (1 << (*code % 8)) != 0)
             .collect();
         self.axes.clear();
+        self.directions = [None; 5];
         for code in [0_u16, 1, 3, 4] {
             let mut info = [0_i32; 6];
             // SAFETY: EVIOCGABS writes the six-i32 input_absinfo buffer.
@@ -70,7 +74,9 @@ impl Input {
             };
             if result >= 0 {
                 self.axes.push((code, info[1], info[2]));
-                if controls::axis(code, info[0], info[1], info[2]).is_some() {
+                self.directions[usize::from(code)] =
+                    controls::axis(code, info[0], info[1], info[2]);
+                if self.directions[usize::from(code)].is_some() {
                     pressed.push(1024 + code);
                 }
             }
@@ -79,7 +85,19 @@ impl Input {
         Ok(())
     }
 
-    pub fn poll(&mut self, state: &LauncherHandle, at: u64) -> io::Result<Vec<Action>> {
+    pub fn function(&self) -> bool {
+        self.function
+    }
+
+    pub fn poll(
+        &mut self,
+        state: &LauncherHandle,
+        power: Option<&PowerHandle>,
+        at: u64,
+    ) -> io::Result<Vec<Action>> {
+        if power.is_some_and(PowerHandle::captures) {
+            self.controls.suppress();
+        }
         let mut actions = Vec::new();
         let mut data = [0u8; 24];
         loop {
@@ -115,6 +133,23 @@ impl Input {
             if kind == 3 {
                 if let Some((_, min, max)) = self.axes.iter().find(|axis| axis.0 == code) {
                     let action = controls::axis(code, value, *min, *max);
+                    let previous =
+                        std::mem::replace(&mut self.directions[usize::from(code)], action);
+                    if let Some(power) = power
+                        && previous != action
+                    {
+                        let key = |action| Key::gamepad(1024 + code, action);
+                        if let Some(prior) = previous {
+                            power.edge(key(prior), false, at);
+                        }
+                        if let Some(next) = action {
+                            power.edge(key(next), true, at);
+                        }
+                    }
+                    if power.is_some_and(PowerHandle::captures) {
+                        self.controls.update(1024 + code, None, at);
+                        continue;
+                    }
                     if action.is_some() {
                         state.cancel();
                     }
@@ -124,6 +159,27 @@ impl Input {
             }
             if kind != 1 || value == 2 {
                 continue;
+            }
+            let physical = if code == X {
+                Some(Action::Refresh)
+            } else {
+                controls::button_for(code, self.launcher)
+            };
+            if let Some(power) = power {
+                let captured = power.captures();
+                if let Some(action) = physical {
+                    power.edge(Key::gamepad(code, action), value == 1, at);
+                }
+                if captured || power.captures() {
+                    self.controls.update(code, None, at);
+                    if code == FUNCTION {
+                        self.function = value == 1;
+                    }
+                    if code == X {
+                        self.x = value == 1;
+                    }
+                    continue;
+                }
             }
             match code {
                 FUNCTION => {
@@ -168,7 +224,9 @@ impl Input {
                 }
             }
         }
-        actions.extend(self.controls.repeat(at));
+        if !power.is_some_and(PowerHandle::captures) {
+            actions.extend(self.controls.repeat(at));
+        }
         Ok(actions)
     }
 }

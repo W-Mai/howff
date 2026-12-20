@@ -25,6 +25,8 @@ pub(super) const FOREGROUND: ColorToken = ColorToken::OnSurface;
 pub(super) const ACCENT: ColorToken = ColorToken::Primary;
 pub(super) const ON_ACCENT: ColorToken = ColorToken::OnPrimary;
 pub(super) const PANEL: ColorToken = ColorToken::SurfaceVariant;
+pub(super) const DIALOG_SURFACE: ColorToken = ColorToken::Custom("dialog-surface");
+pub(super) const DIALOG_SHADOW: ColorToken = ColorToken::Custom("dialog-shadow");
 pub(super) const SECONDARY: ColorToken = ColorToken::OnSurfaceVariant;
 pub(super) const DISABLED: ColorToken = SECONDARY;
 pub(super) const DIVIDER: ColorToken = ColorToken::Outline;
@@ -113,7 +115,7 @@ impl Metrics {
         i32::from(TITLE_SIZE) + i32::from(BODY_SIZE) * 2 + self.shadow_height() + self.gap
     }
     pub fn save_row_height(self) -> i32 {
-        self.wifi_row_extent() + i32::from(BODY_SIZE)
+        i32::from(TITLE_SIZE) + self.gap * 2 + self.shadow_height() + 10
     }
     pub fn save_row_extent(self) -> i32 {
         self.save_row_height() + self.gap

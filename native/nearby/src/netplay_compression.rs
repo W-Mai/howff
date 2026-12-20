@@ -11,7 +11,8 @@ pub const ASSET_SHA: &str = "b3439305d945e1ca4187131cf176d7b97a377e908555f85088d
 pub const ASSET: &str = arkos::application::COMPRESSION.as_str();
 
 pub fn eligible(context: &Context) -> bool {
-    context.frontend == "retroarch"
+    !context.overlay_frontend
+        && context.frontend == "retroarch"
         && context.frontend_path == Path::new(arkos::firmware::RETROARCH.as_str())
         && context.frontend_sha256 == FRONTEND_SHA
         && context.core_elf_bits == 64

@@ -26,19 +26,24 @@ impl Monitor {
                 let source = LinuxStatus::new("/");
                 let mut hardware = None;
                 let mut hardware_at = Instant::now();
+                let mut clock = local_time();
                 loop {
-                    if hardware.is_none() || hardware_at.elapsed() >= Duration::from_secs(5) {
+                    let external_power = source.external_power();
+                    if hardware.is_none_or(|status: Status| status.external_power != external_power)
+                        || hardware_at.elapsed() >= Duration::from_secs(5)
+                    {
                         hardware = Some(source.read());
                         hardware_at = Instant::now();
+                        clock = local_time();
                     }
                     let sample = Sample {
-                        clock: local_time(),
+                        clock: clock.clone(),
                         status: hardware.unwrap_or_default(),
                     };
                     if let Ok(mut slot) = output.lock() {
                         *slot = Some(sample);
                     }
-                    if stopped.recv_timeout(Duration::from_secs(1))
+                    if stopped.recv_timeout(Duration::from_millis(250))
                         != Err(mpsc::RecvTimeoutError::Timeout)
                     {
                         break;
@@ -52,11 +57,14 @@ impl Monitor {
         })
     }
 
-    pub fn present(&self, model: &crate::render::device_status::DeviceStatusHandle) {
+    pub fn present(
+        &self,
+        model: &crate::render::device_status::DeviceStatusHandle,
+    ) -> Option<Status> {
         let sample = self.latest.try_lock().ok().and_then(|mut slot| slot.take());
-        if let Some(sample) = sample {
-            model.present(sample.clock, sample.status);
-        }
+        let sample = sample?;
+        model.present(sample.clock, sample.status);
+        Some(sample.status)
     }
 }
 

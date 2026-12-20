@@ -4,7 +4,7 @@
 
 适用配置为 R36S、ArkOS4Clone 08262026、Linux ARM64 4.4.189、RTL8188EU 无线芯片和 640×480 屏幕。支持的无线 USB ID 为 `0bda:8179` 和 `0bda:0179`，内核文件 SHA-256 为 `73a123c06c67c002605bef637ef458aa43448a501c48ce27756f16e846d57f7a`。
 
-运行时使用掌机已有的 RetroArch、核心、EmulationStation、gptokeyb、systemd、NetworkManager 和基础网络工具。执行 `doctor` 可查看掌机配置与依赖检测结果。
+安装包包含支持游戏内菜单的 ARM32 和 ARM64 RetroArch，安装在 Howff 目录中。运行时仍使用掌机的模拟器配置、核心、EmulationStation、gptokeyb、systemd、NetworkManager 和基础网络工具。执行 `doctor` 可查看掌机配置与依赖检测结果。
 
 ## 平台范围
 

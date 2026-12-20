@@ -321,6 +321,9 @@ mod device {
     }
 
     pub fn resume() -> Result<()> {
+        if let Err(error) = howff_platform::cpu::recover(Path::new("/")) {
+            eprintln!("Restore CPU limit: {error}");
+        }
         crate::updates::recover_orphaned()?;
         if !Path::new(OWNER).is_file() {
             return Ok(());

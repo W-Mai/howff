@@ -5,10 +5,16 @@ mod feedback;
 mod launcher;
 #[allow(dead_code)]
 mod model;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod platform;
 #[allow(dead_code)]
 mod render;
 #[allow(dead_code)]
 mod settings;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod sound;
 #[allow(dead_code)]
 mod theme;
 #[path = "../examples/dual_demo/capture.rs"]

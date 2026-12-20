@@ -8,7 +8,7 @@ pub(crate) use howff_platform::content::CatalogKind;
 
 pub(crate) use super::arkos::catalog::secondary_root;
 pub use super::arkos::recipes::{finish, prepare};
-pub(crate) use super::arkos::recipes::{recipe, settings};
+pub(crate) use super::arkos::recipes::{recipe, registered_cores, settings};
 
 /// Platform directory metadata consumed by the shared catalog.
 pub(crate) struct CatalogSystem {

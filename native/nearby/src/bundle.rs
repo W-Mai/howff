@@ -13,7 +13,7 @@ const EMBEDDED: &[u8] = include_bytes!(env!("HOWFF_BUNDLE"));
 #[cfg(not(feature = "release-bundle"))]
 const EMBEDDED: &[u8] = &[];
 
-const MAX_BUNDLE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_BUNDLE_BYTES: u64 = 96 * 1024 * 1024;
 
 pub const ALLOWED: &[&str] = &[
     "howff-gui",
@@ -51,6 +51,24 @@ pub const ALLOWED: &[&str] = &[
     "plugins/arkos-platform/plugin.json",
     "plugins/arkos-platform/trust-key.bin",
 ];
+
+const GAME_OVERLAY: &[&str] = &[
+    "assets/retroarch/retroarch",
+    "assets/retroarch/retroarch32",
+    "assets/retroarch/retroarch-build.json",
+    "assets/retroarch/retroarch32-build.json",
+    "licenses/retroarch-COPYING.txt",
+];
+
+pub(crate) const MAX_ASSETS: usize = ALLOWED.len() + GAME_OVERLAY.len();
+
+pub(crate) fn asset_names() -> impl Iterator<Item = &'static str> {
+    ALLOWED.iter().chain(GAME_OVERLAY).copied()
+}
+
+pub(crate) fn admits(name: &str) -> bool {
+    asset_names().any(|asset| asset == name)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,7 +146,7 @@ impl Bundle {
         let mut offset = 0;
         for asset in &manifest.files {
             require(
-                ALLOWED.contains(&asset.name.as_str())
+                admits(&asset.name)
                     && names.insert(asset.name.as_str())
                     && hex(&asset.sha256, 64)
                     && matches!(asset.mode, 0o644 | 0o755)
@@ -150,7 +168,10 @@ impl Bundle {
             )?;
         }
         require(
-            offset == data.len().saturating_sub(start) as u64 && names.len() == ALLOWED.len(),
+            offset == data.len().saturating_sub(start) as u64
+                && ALLOWED.iter().all(|name| names.contains(name))
+                && (!GAME_OVERLAY.iter().any(|name| names.contains(name))
+                    || GAME_OVERLAY.iter().all(|name| names.contains(name))),
             "Release asset set is incomplete",
         )?;
         Ok(Self {

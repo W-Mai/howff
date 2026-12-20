@@ -5,10 +5,16 @@ mod feedback;
 mod launcher;
 #[allow(dead_code)]
 mod model;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod platform;
 #[allow(dead_code)]
 mod render;
 #[allow(dead_code)]
 mod settings;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod sound;
 #[allow(dead_code)]
 mod theme;
 
@@ -60,8 +66,27 @@ struct Handheld {
 }
 
 impl Handheld {
-    fn new(view: model::View) -> Result<Self, String> {
+    fn new(view: model::View, vector: bool) -> Result<Self, String> {
+        use howff_platform::device::{Battery, Status, Wireless};
         let mut app = app(640, 480)?;
+        if vector {
+            app.with_offscreen_pool_budget(0);
+        }
+        app.world
+            .resource::<render::device_status::Runtime>()
+            .unwrap()
+            .0
+            .present(
+                "20:24".into(),
+                Status {
+                    battery: Some(Battery {
+                        percent: Some(84),
+                        charging: false,
+                    }),
+                    wireless: Wireless::Connected,
+                    external_power: None,
+                },
+            );
         let scene = render::draw(&mut app, &view)?;
         Ok(Self {
             app,
@@ -141,8 +166,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(output)?;
     let first = story::at(0.0);
     let mut screens = [
-        Handheld::new(first.screens[0].view.clone())?,
-        Handheld::new(first.screens[1].view.clone())?,
+        Handheld::new(first.screens[0].view.clone(), vector)?,
+        Handheld::new(first.screens[1].view.clone(), vector)?,
     ];
     let mut stage = app(scene::WIDTH, scene::HEIGHT)?;
     stage.add_resource(ResourceManager::new(

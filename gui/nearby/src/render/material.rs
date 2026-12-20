@@ -17,6 +17,23 @@ pub(super) struct CartridgeFront;
 #[component]
 pub(super) struct RoomChargeOrigin;
 
+pub(super) fn finish_room_mount(world: &mirui::ecs::World) {
+    let Some(runtime) = world.resource::<DisplayRuntime>() else {
+        return;
+    };
+    if runtime.deck.priming_room()
+        && world.query::<PanelMotion>().iter().any(|(node, panel)| {
+            matches!(panel.source, Source::Room(_))
+                && world
+                    .get::<ComputedRect>(node)
+                    .is_some_and(|rect| rect.0.w > Fixed::ZERO && rect.0.h > Fixed::ZERO)
+                && !mirui::ui::branch::is_effectively_hidden(world, node)
+        })
+    {
+        runtime.deck.room_mounted();
+    }
+}
+
 pub(super) fn retain_room_origin(world: &mirui::ecs::World) {
     let Some(display) = world.resource::<DisplayRuntime>() else {
         return;
@@ -383,6 +400,10 @@ enum Source {
     Popup(crate::launcher::popup::PresenceHandle, CardFaceHandle),
     Front(crate::launcher::popup::PresenceHandle, CardFaceHandle),
     Room(super::deck::DeckHandle),
+    SaveDialog(crate::launcher::saves::ManagerHandle),
+    Confirmation(crate::launcher::confirmation::ConfirmationHandle),
+    #[cfg(target_os = "linux")]
+    InGame(super::ingame::OverlayHandle),
 }
 
 #[component]
@@ -392,6 +413,26 @@ pub(super) struct PanelMotion {
 }
 
 impl PanelMotion {
+    pub(super) fn confirmation(model: crate::launcher::confirmation::ConfirmationHandle) -> Self {
+        Self {
+            source: Source::Confirmation(model),
+            previous: None,
+        }
+    }
+    #[cfg(target_os = "linux")]
+    pub(super) fn in_game(model: super::ingame::OverlayHandle) -> Self {
+        Self {
+            source: Source::InGame(model),
+            previous: None,
+        }
+    }
+
+    pub(super) fn save_dialog(model: crate::launcher::saves::ManagerHandle) -> Self {
+        Self {
+            source: Source::SaveDialog(model),
+            previous: None,
+        }
+    }
     #[cfg(test)]
     pub(super) fn is_room(&self) -> bool {
         matches!(&self.source, Source::Room(_))
@@ -492,16 +533,37 @@ fn tilt_panels(
             }
             Source::Room(model) => {
                 let progress = model.panel();
-                match (model.room_origin(), rect.map(|rect| rect.0)) {
+                let (pose, alpha) = match (model.room_origin(), rect.map(|rect| rect.0)) {
                     (Some(from), Some(panel)) if panel.w > Fixed::ZERO && panel.h > Fixed::ZERO => {
                         (
                             room_pose(from, panel, progress),
                             ((progress * 3).min(Fixed::ONE) * 255).to_int() as u8,
                         )
                     }
-                    _ => popup_appearance(progress, Fixed::ONE),
-                }
+                    // The connected room contains clipped children. A rolled
+                    // ancestor turns those into path clips on SDL GLES.
+                    _ => {
+                        let (mut pose, alpha) = popup_appearance(progress, Fixed::ONE);
+                        pose.m01 = Fixed::ZERO;
+                        pose.m10 = Fixed::ZERO;
+                        (pose, alpha)
+                    }
+                };
+                // An opacity of zero suppresses offscreen painting. Prepare the
+                // room output during its first layout, before advancing the track.
+                (
+                    pose,
+                    if model.priming_room() {
+                        alpha.max(1)
+                    } else {
+                        alpha
+                    },
+                )
             }
+            Source::SaveDialog(model) => confirmation_pose(model.dialog_progress()),
+            Source::Confirmation(model) => confirmation_pose(model.progress()),
+            #[cfg(target_os = "linux")]
+            Source::InGame(model) => confirmation_pose(model.progress()),
         };
         if output.is_none_or(|output| output.opacity != opacity) {
             commands.insert(
@@ -518,6 +580,15 @@ fn tilt_panels(
             }
         }
     }
+}
+
+fn confirmation_pose(progress: Fixed) -> (Transform, u8) {
+    let rest = Fixed::ONE - progress;
+    let scale = Fixed::ONE - rest * Fixed::from_ratio(1, 20);
+    (
+        Transform::translate(Fixed::ZERO, rest * 13).compose(&Transform::scale(scale, scale)),
+        (progress * 255).to_int() as u8,
+    )
 }
 
 #[view(component = PanelMotion, systems = [tilt_panels::system()])]

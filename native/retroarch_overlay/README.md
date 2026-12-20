@@ -1,0 +1,13 @@
+# RetroArch GLES overlay surface
+
+`retroarch-1.22.2-gl2.patch` adds the composition and display cleanup hooks to the v1.22.2 source archive (SHA-256 `245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232`). Apply it with `git apply --unidiff-zero` and copy `gl2_overlay.h` to `gfx/drivers/howff_gl2_overlay.h` before compiling. The hooks use RetroArch's GL2 menu texture drawing path and require a Linux GLES build with menu support.
+
+A session starts the Mirui publisher with a fresh private path and passes that same path to RetroArch through `HOWFF_GAME_SURFACE`. The file owner must match the emulator user. The producer publishes one RGBA8888 damage rectangle at a time. The consumer releases the slot after GLES has accepted the upload and requests a full frame when a new context attaches. A separate frame generation is published after the primary GLES buffer swap returns. The session owns the file and removes it after both processes exit.
+
+`retroarch-1.22.2-control.patch` connects the udev joypad to the overlay. Apply it with `git apply --unidiff-zero` and copy `howff_game_control.h`, `howff_game_control.inc` and `howff_game_input.h` to the root of the RetroArch source tree. Build with udev support. The session opens a Unix socket pair, passes one descriptor to RetroArch as `HOWFF_GAME_CONTROL_FD`, and passes the other to Howff's display process. `HOWFF_GAME_PAIRED=1` leaves the game advancing while the overlay owns local input.
+
+`retroarch-1.22.2-states.patch` adds save and load completion reporting to the control bridge. Apply it with `git apply --unidiff-zero` and copy `howff_game_save.inc` to the source root. The bridge takes numbered solo slot requests and reports a matching ID after publishing saved data or completing core state restoration.
+
+`python3 scripts/build_retroarch_overlay.py build --archive /path/to/retroarch-1.22.2.tar.gz --target aarch64-linux-gnu` builds the ARM64 companion. Repeat with `arm-linux-gnueabihf` for ARM32. Set `CC`, `CXX`, `STRIP`, and the cross-platform pkg-config environment for the target sysroot. The build checks the source archive, enabled drivers, ABI, and executable digest. Use `--assets` to select a shared output directory for both builds. Run `python3 scripts/build_retroarch_overlay.py check --assets DIRECTORY` to verify both executables and their build records. Installation places them under `/opt/howff/assets/retroarch/` alongside the game interface.
+
+A room verifies the selected frontend binary by digest. The installed frontend remains available when joining a room that selects its digest. The ARM64 companion sets zlib level 1 on the stream reserved for Howff Netplay, using RetroArch's compression interface.

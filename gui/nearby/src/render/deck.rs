@@ -47,6 +47,7 @@ pub(super) enum ActionLayout {
     Management,
     ManagementProgress,
     SavesList,
+    SavesOptions,
     SavesModal,
     SavesProgress,
     SaveCopy,
@@ -103,6 +104,7 @@ pub(super) struct Deck {
     preparation: Option<RoomPreparation>,
     room_origin: Option<Rect>,
     room_requested: bool,
+    room_priming: bool,
     game_menu: bool,
     #[observe]
     pub height: Fixed,
@@ -127,6 +129,7 @@ impl Default for Deck {
             preparation: None,
             room_origin: None,
             room_requested: false,
+            room_priming: false,
             game_menu: false,
             height: Fixed::ZERO,
             slide: Track::new(SLIDE),
@@ -179,6 +182,9 @@ impl Deck {
             self.game_room = true;
             self.room_origin = None;
         }
+        if self.room_requested != view.return_to_launcher {
+            self.room_priming = view.return_to_launcher && !self.panel_visible;
+        }
         self.room_requested = view.return_to_launcher;
         self.modal
             .show(self.room_requested && self.preparation.is_none());
@@ -209,13 +215,28 @@ impl Deck {
         }
 
         // Both room entrances keep their opening frames across a cold mount.
-        self.room_now += room_step;
+        if !self.room_priming {
+            self.room_now += room_step;
+        }
         self.panel = self.modal.tick(self.room_now);
         self.panel_visible = self.modal.visible();
         if !self.panel_visible && !self.room_requested {
             self.game_room = false;
             self.room_origin = None;
         }
+    }
+
+    pub(super) fn priming_room(&self) -> bool {
+        self.room_priming && self.panel_visible
+    }
+
+    pub(super) fn room_mounted(&mut self) {
+        self.room_priming = false;
+    }
+
+    #[observe]
+    pub(super) fn entering_room(&self) -> bool {
+        self.room_requested && self.panel < Fixed::ONE
     }
 
     #[observe]
@@ -295,6 +316,8 @@ mod tests {
         view.launcher.enabled = false;
         deck.present(&view);
         deck.tick(200, false);
+        assert!(deck.priming_room());
+        deck.room_mounted();
         deck.tick(800, false);
         assert_eq!(deck.expansion, Fixed::ZERO);
         assert!(deck.panel < Fixed::from_ratio(1, 10));

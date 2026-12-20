@@ -205,5 +205,57 @@ static CUES: &[AudioCue] = &[
             ],
         ),
     ),
+    AudioCue::new(
+        Cue::Lock.id(),
+        Score::new(
+            1000,
+            96,
+            false,
+            &[
+                NoteEvent::new(0, 35, 66, 43, Waveform::Square),
+                NoteEvent::new(45, 46, 55, 37, Waveform::Square),
+            ],
+        ),
+    ),
+    AudioCue::new(
+        Cue::UnlockTap1.id(),
+        Score::new(
+            1000,
+            36,
+            false,
+            &[NoteEvent::new(0, 32, 69, 40, Waveform::Square)],
+        ),
+    ),
+    AudioCue::new(
+        Cue::UnlockTap2.id(),
+        Score::new(
+            1000,
+            36,
+            false,
+            &[NoteEvent::new(0, 32, 73, 40, Waveform::Square)],
+        ),
+    ),
+    AudioCue::new(
+        Cue::UnlockTap3.id(),
+        Score::new(
+            1000,
+            36,
+            false,
+            &[NoteEvent::new(0, 32, 76, 40, Waveform::Square)],
+        ),
+    ),
+    AudioCue::new(
+        Cue::Unlock.id(),
+        Score::new(
+            1000,
+            135,
+            false,
+            &[
+                NoteEvent::new(0, 31, 74, 37, Waveform::Square),
+                NoteEvent::new(40, 31, 79, 37, Waveform::Square),
+                NoteEvent::new(80, 49, 84, 34, Waveform::Square),
+            ],
+        ),
+    ),
 ];
 pub(super) static BANK: AudioBank = AudioBank::new(CUES);

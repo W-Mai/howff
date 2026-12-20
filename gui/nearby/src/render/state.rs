@@ -145,6 +145,7 @@ pub(super) struct DisplayState {
     room_artwork: String,
     artwork_revision: u64,
     pub(crate) launcher: model!(owned crate::launcher::Launcher),
+    pub(super) network_confirmation: model!(owned crate::launcher::confirmation::Confirmation),
     pub(crate) settings: model!(owned crate::settings::Settings),
     direction: PageDirection,
     pub(super) rooms: model!(owned ModelList<Row>),
@@ -478,6 +479,10 @@ impl DisplayState {
         }
     }
 
+    pub(super) fn confirming_disconnect(&self) -> bool {
+        self.view.disconnect_confirmation.is_some() && self.view.manages_network()
+    }
+
     #[observe]
     pub(super) fn transition(&self) -> PageTransition {
         PageTransition::slide(mirui::anim::SNAPPY).with_direction(self.direction)
@@ -690,11 +695,6 @@ impl DisplayState {
     }
 
     #[observe]
-    pub(super) fn confirming_disconnect(&self) -> bool {
-        self.view.confirm_disconnect
-    }
-
-    #[observe]
     pub(super) fn enabled(&self) -> bool {
         host_action_enabled(&self.view)
     }
@@ -818,6 +818,30 @@ impl DisplayState {
     }
 
     pub(super) fn animate(&mut self, now: u64, press_sequence: u64) -> Changes {
+        use crate::launcher::confirmation::{Copy, Kind, Snapshot, Symbol};
+        let disconnect = self
+            .view
+            .disconnect_confirmation
+            .filter(|_| self.view.manages_network())
+            .map(|selected| Snapshot {
+                kind: Kind::Network,
+                copy: Copy {
+                    title: "断开直连".into(),
+                    item: self
+                        .view
+                        .peers
+                        .first()
+                        .map(|peer| peer.name.clone())
+                        .unwrap_or_default(),
+                    impact: "断开后恢复先前使用的 Wi-Fi。".into(),
+                    danger: true,
+                    symbol: Symbol::Network,
+                    ..Default::default()
+                },
+                actions: vec!["返回".into(), "断开直连".into()],
+                selected,
+            });
+        self.network_confirmation.sync(disconnect, now);
         let selected = self.selected();
         let delta = self
             .last_library_tick
@@ -1023,6 +1047,7 @@ fn register<B: Surface, F: RendererFactory<B>>(
         artwork_revision: 0,
         query: String::new(),
         launcher: crate::launcher::Launcher::default().into(),
+        network_confirmation: crate::launcher::confirmation::Confirmation::default().into(),
         settings: crate::settings::Settings::default().into(),
         direction: PageDirection::Forward,
         rooms: ModelList::bounded(ROOM_WINDOW).into(),

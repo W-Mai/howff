@@ -131,6 +131,17 @@ impl Palette {
         }
         theme.set(Custom("header-text"), theme.resolve(OnSurface));
         theme.set(Custom("header-detail"), theme.resolve(OnSurfaceVariant));
+        let dialog = match self {
+            Self::Forest => [0xf4f0e7, 0x665f52],
+            Self::Sunset => [0xf7edd5, 0x77674d],
+            Self::Night => [0x2b2d30, 0x151719],
+        };
+        for (name, rgb) in ["dialog-surface", "dialog-shadow"].into_iter().zip(dialog) {
+            theme.set(
+                Custom(name),
+                Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
+            );
+        }
         let material = match self {
             Self::Forest => [0x303236, 0x121315, 0x414247, 0xf8f2e5],
             Self::Sunset => [0x4a3f32, 0x282016, 0x645441, 0xfff4dc],

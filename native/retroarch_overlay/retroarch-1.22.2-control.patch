@@ -1,0 +1,40 @@
+--- a/runloop.c
++++ b/runloop.c
+@@ -7166,0 +7167,4 @@
++#ifdef __linux__
++#include "howff_game_control.inc"
++#endif
++
+@@ -7283,0 +7288,4 @@
++
++#ifdef __linux__
++   howff_control_poll();
++#endif
+--- a/input/drivers_joypad/udev_joypad.c
++++ b/input/drivers_joypad/udev_joypad.c
+@@ -26,0 +27 @@
++#include "../../howff_game_control.h"
+@@ -226,0 +228 @@
++   howff_control_pad(p, fd);
+@@ -554 +556,3 @@
+-                     if (value)
++                     if (howff_control_key(p, pad->button_bind[code], value != 0))
++                        BIT64_CLEAR(pad->buttons, pad->button_bind[code]);
++                     else if (value)
+@@ -576,0 +581,2 @@
++                        if (code <= 1 && howff_control_hat(p, pad->hats[0][0], pad->hats[0][1]))
++                           pad->hats[0][code & 1] = 0;
+@@ -659,0 +666,3 @@
++
++   if (howff_control_axes(port))
++      return 0;
+@@ -683 +692 @@
+-      return (BIT64_GET(pad->buttons, joykey));
++      return (BIT64_GET(howff_control_buttons(port, pad->buttons), joykey));
+@@ -703 +712,2 @@
+-		BITS_COPY64_PTR( state, pad->buttons );
++      uint64_t bits = howff_control_buttons(port, pad->buttons);
++      BITS_COPY64_PTR(state, bits);
+@@ -712,0 +723,2 @@
++   if (howff_control_axes(port))
++      return 0;

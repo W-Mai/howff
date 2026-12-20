@@ -97,6 +97,7 @@ mod tests {
                 wifi_return: MenuAction::OpenWifi,
                 configuration: Default::default(),
                 saves: Default::default(),
+                resume: Default::default(),
                 saves_from_configuration: false,
                 management: Default::default(),
                 detail_expanded: false,

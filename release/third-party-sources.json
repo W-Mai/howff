@@ -18,7 +18,7 @@
     "released_binary_sha256": "a874e1df5c862972d3c3220d38a69d043830b10122e23f49462c1d84597b301e"
   },
   "rust": {
-    "source_archive": "howff-0.18.0-rust-sources.tar.gz",
+    "source_archive": "howff-0.19.0-rust-sources.tar.gz",
     "locked_crates": 200,
     "included_crates": 200
   },
@@ -188,8 +188,8 @@
   "renderer": {
     "version": "0.56.0",
     "mirx_version": "0.56.0",
-    "sha256": "dff4aefa57284ed98db5390a0b54745de46a472ac8d6145a0181076200f65477",
-    "source_sha256": "d624a57c9f566ab67de15c779dcd6417b8d7023fc0f876dc058a3052cb81f05f",
+    "sha256": "76298d31e79b7ce63edaf4b8556d347250500721baba1d1bca326a2b6d696075",
+    "source_sha256": "11cf9611126b4a37a4275437ec1c088d8933cda0533c766f657f96b351b0d68c",
     "cargo_lock_sha256": "238e56d69f7db2fb2be04516ac5ea9f243d9fb0004c96d37cad173772d87c1cd",
     "mirui_crate_sha256": "c1fe6aa364fb4d7feb43e085cec92dd7480e8a35758dd9234277584c61f500b9",
     "mirui_macros_crate_sha256": "a6e7004d8a3a6be495a765c36418b120dbe011a0de889f26fbfcd9bf686fb1c4",
@@ -201,5 +201,25 @@
     "sha256": "5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165",
     "linkage": "static",
     "license": "zlib"
-  }
+  },
+  "game_overlay": [
+    {
+      "schema": 1,
+      "target": "aarch64-linux-gnu",
+      "upstream_version": "1.22.2",
+      "upstream_sha256": "245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232",
+      "source_sha256": "daec5c53c73e3be55c0cf64fc6b64fe3c994e98b888263e43a16431dfe64dc69",
+      "bytes": 16443152,
+      "sha256": "0abef3f31a5e592bc382639382da21219a6dbb0bb5ccef655026f8532bbb2925"
+    },
+    {
+      "schema": 1,
+      "target": "arm-linux-gnueabihf",
+      "upstream_version": "1.22.2",
+      "upstream_sha256": "245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232",
+      "source_sha256": "daec5c53c73e3be55c0cf64fc6b64fe3c994e98b888263e43a16431dfe64dc69",
+      "bytes": 16334452,
+      "sha256": "2f0a714e3530bd7bdf00e02cbc3b0e237d740b4bedfb870754a571651f380609"
+    }
+  ]
 }

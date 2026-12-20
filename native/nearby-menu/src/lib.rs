@@ -58,6 +58,8 @@ pub enum MenuAction {
     ManageNetwork,
     ShowExit,
     ShowPower,
+    AutoLock,
+    AutoSuspend,
     Exit,
     KeepNetworkExit,
     Poweroff,
@@ -66,6 +68,24 @@ pub enum MenuAction {
     #[default]
     Back,
 }
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfirmationKind {
+    Exit,
+    Power,
+    RestorePlay,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MenuConfirmation {
+    pub kind: ConfirmationKind,
+    pub title: String,
+    pub items: Vec<MenuItem>,
+    pub selected: usize,
+}
+
+pub mod power;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]

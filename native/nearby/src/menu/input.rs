@@ -15,11 +15,12 @@ impl Target {
                 view["page"],
                 view["return_to_launcher"],
                 view["network_only"],
-                view["confirm_disconnect"],
+                view["disconnect_confirmation"].is_number(),
                 view["current_game"],
                 launcher["enabled"],
                 launcher["tab"],
                 launcher["overlay_kind"],
+                launcher["confirmation"]["kind"],
                 if launcher["overlay_kind"]
                     .as_str()
                     .is_some_and(|kind| !kind.is_empty())

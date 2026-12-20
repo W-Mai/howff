@@ -37,6 +37,12 @@ pub struct RoomEntry {
     pub listing: Option<crate::discovery::Listing>,
 }
 impl RoomEntry {
+    pub(crate) fn game_title(&self) -> &str {
+        self.listing
+            .as_ref()
+            .map_or("", |listing| listing.game.trim())
+    }
+
     pub fn purpose(&self) -> SessionPurpose {
         if self.ssid.starts_with("DIRECT-NW-") {
             SessionPurpose::NetworkOnly
@@ -387,11 +393,7 @@ pub fn scan(context: &Context, refresh: bool, force: bool) -> Result<Value> {
     )
 }
 pub fn scan_for(intent: &SessionIntent, refresh: bool, force: bool) -> Result<Value> {
-    let sha = intent
-        .context()
-        .map(|context| context.identity.content.sha256.as_str())
-        .unwrap_or("");
-    let mut result = scan_observations(sha, refresh, force)?;
+    let mut result = scan_observations(intent.context(), refresh, force)?;
     let rooms: Vec<RoomEntry> = serde_json::from_value(result["rooms"].clone())?;
     result["rooms"] = serde_json::to_value(
         rooms
@@ -401,7 +403,8 @@ pub fn scan_for(intent: &SessionIntent, refresh: bool, force: bool) -> Result<Va
     )?;
     Ok(result)
 }
-fn scan_observations(sha: &str, refresh: bool, force: bool) -> Result<Value> {
+fn scan_observations(context: Option<&Context>, refresh: bool, force: bool) -> Result<Value> {
+    let sha = context.map_or("", |game| game.identity.content.sha256.as_str());
     let owner = identity(false)?;
     base()?;
     let _lock = Lock::acquire(&Path::new(BASE).join("scan.lock"))?;
@@ -411,7 +414,7 @@ fn scan_observations(sha: &str, refresh: bool, force: bool) -> Result<Value> {
     let mut result = collect_scan(&mut cache, &owner, sha, refresh, force, now, |request| {
         platform_radio::scan(request)
     })?;
-    crate::discovery::enrich(&mut cache, &mut result["rooms"], now);
+    crate::discovery::enrich(&mut cache, &mut result["rooms"], now, context);
     write(&path, &cache)?;
     result["scanning"] = platform_radio::scan_activity()
         .unwrap_or(result["refresh_accepted"] == true)
@@ -612,7 +615,7 @@ pub fn begin_for(role: &str, intent: &SessionIntent, selected: Option<RoomEntry>
             write(&root.join("origin-game.json"), &intent.context())?;
         }
         let before = platform_radio::capture()?;
-        let entry = if role == "host" {
+        let mut entry = if role == "host" {
             RoomEntry::observed(
                 &match intent.context() {
                     Some(context) => format!(
@@ -633,11 +636,20 @@ pub fn begin_for(role: &str, intent: &SessionIntent, selected: Option<RoomEntry>
         } else {
             selected.ok_or("Choose a specific room before joining")?
         };
-        if matches!(intent, SessionIntent::DiscoverGame(_)) {
+        if role == "client" && intent.purpose() == SessionPurpose::Game {
             let preview = read::<Value>(&Path::new(BASE).join("scan.json"))
                 .ok()
-                .and_then(|cache| crate::discovery::preview_game(&cache, &entry, monotonic()));
-            write(&root.join("discover-game.json"), &preview)?;
+                .and_then(|cache| {
+                    crate::discovery::bind_preview(
+                        &cache,
+                        &mut entry,
+                        monotonic(),
+                        intent.context(),
+                    )
+                });
+            if matches!(intent, SessionIntent::DiscoverGame(_)) {
+                write(&root.join("discover-game.json"), &preview)?;
+            }
         }
         let state = State {
             id: id.clone(),
@@ -710,7 +722,14 @@ fn status_for_state(state: Option<&State>, intent: &SessionIntent) -> Result<Val
             value["game_core"] = summary["core"].clone();
         }
         if state.purpose == SessionPurpose::Game {
-            if let Ok(context) = read::<Context>(&state.root().join("context.json")) {
+            if !state.room.game_title().is_empty() {
+                value["game_title"] = state.room.game_title().into();
+            }
+            // Before a match the client's context may still refer to a different game.
+            if state.game_session.is_some()
+                && let Ok(context) = read::<Context>(&state.root().join("context.json"))
+            {
+                value["game_title"] = context.title.clone().into();
                 value["game_core"] = context.core_label().into();
                 value["game_core_origin"] = json!(context.origin());
             }
@@ -928,10 +947,7 @@ impl Backend for DiscoveryBackend {
         if matches!(action, "scan" | "scan_refresh") {
             let _lock = self.queries.lock().map_err(|_| "Scan lock failed")?;
             return scan_observations(
-                self.origin
-                    .as_ref()
-                    .map(|context| context.identity.content.sha256.as_str())
-                    .unwrap_or(""),
+                self.origin.as_ref(),
                 action == "scan_refresh",
                 payload["force"] == true,
             );
@@ -1134,12 +1150,13 @@ pub fn worker(id: &str) -> Result<()> {
                     .ok_or("Client requires a selected game")?
                     .matching(&verified, &profile)?
             };
+            let matched = matched.with_advertised_title(local.room.game_title());
             let claim = random_id()?;
+            write(&local.root().join("context.json"), &matched)?;
             local = update(id, |state| {
                 state.game_session = Some(verified.room().session_id.clone());
                 state.claim = Some(claim);
             })?;
-            write(&local.root().join("context.json"), &matched)?;
             if crate::arcade::requires_probe(&matched) {
                 progress(id, None, "checking", "正在检查街机 ROM 与 BIOS...")?;
             }

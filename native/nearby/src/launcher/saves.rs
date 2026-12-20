@@ -1,5 +1,6 @@
 use crate::catalog::Entry;
 use crate::configuration::Snapshot;
+use crate::saves::resume::Status;
 use crate::saves::{Identity, Store, launch};
 use crate::{Result, require};
 use howff_menu::details::Fact;
@@ -60,6 +61,13 @@ fn open(entry: &Entry) -> Result<(crate::context::Context, Snapshot, Store)> {
     )?;
     if crate::session::require_idle().is_ok() {
         crate::session::try_while_idle(|| store.recover())?;
+    }
+    if Status::cached(entry.path())
+        .and_then(Status::resolved_context)
+        .is_none()
+        && let Ok(status) = Status::resolve(&context, &snapshot)
+    {
+        let _ = status.persist();
     }
     Ok((context, snapshot, store))
 }
@@ -141,7 +149,9 @@ fn worker(incoming: Receiver<Work>, outgoing: SyncSender<Reply>) {
                 }
                 _ => return Ok(()),
             }
-            if let Some((_, (_, _, store))) = &mut current {
+            if launch.is_none()
+                && let Some((_, (_, _, store))) = &mut current
+            {
                 view.document = Some(store.scan()?);
             }
             Ok(())

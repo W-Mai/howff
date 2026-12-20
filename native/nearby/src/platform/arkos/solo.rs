@@ -1,6 +1,7 @@
 //! ArkOS single-player foreground resources and power operations.
 
 use crate::Result;
+use crate::home::{self, ForegroundOrigin};
 use crate::platform::system::PowerAction;
 use howff_platform::arkos;
 use std::fs::File;
@@ -24,6 +25,7 @@ pub(crate) fn power(action: PowerAction) -> Result<()> {
 pub(crate) struct Solo {
     unit: String,
     uid: u32,
+    foreground: ForegroundOrigin,
 }
 
 impl Drop for Solo {
@@ -33,6 +35,27 @@ impl Drop for Solo {
 }
 
 impl Solo {
+    pub(crate) fn ensure_save_directory(path: &Path) -> Result<()> {
+        if !path.try_exists()? {
+            crate::system::command(
+                "sudo",
+                &[
+                    "-n",
+                    "-u",
+                    "ark",
+                    "--",
+                    "/usr/bin/mkdir",
+                    "-p",
+                    "--",
+                    path.to_str().ok_or("存档目录无效")?,
+                ],
+                5,
+                true,
+            )?;
+        }
+        crate::require(path.is_dir(), "存档路径不是目录")
+    }
+
     pub(crate) fn acquire() -> Result<Self> {
         let account = crate::session::cmd(&["getent", "passwd", "ark"])?;
         let uid = account
@@ -41,12 +64,17 @@ impl Solo {
             .ok_or("Missing game account")?
             .parse::<u32>()?;
         let unit = format!("howff-solo-{}", crate::system::random_id()?);
-        Ok(Self { unit, uid })
+        Ok(Self {
+            unit,
+            uid,
+            foreground: home::foreground_origin()?,
+        })
     }
 
     pub(crate) fn command(
         &self,
         launch: &str,
+        title: &str,
         ticket: Option<&str>,
         log_path: &Path,
         log: File,
@@ -65,8 +93,8 @@ impl Solo {
                 "--property=StandardError=inherit",
                 "--property=KillMode=control-group",
                 "--property=TimeoutStopSec=10",
-                "--property=BindsTo=howff-launcher.service",
-                "--property=After=howff-launcher.service",
+                &format!("--property=BindsTo={}", self.foreground.unit()),
+                &format!("--property=After={}", self.foreground.unit()),
                 &format!(
                     "--property=ExecStopPost={} launcher-game-end",
                     arkos::application::EXECUTABLE.as_str()
@@ -74,7 +102,9 @@ impl Solo {
                 &format!("--setenv=HOME={}", arkos::home::ROOT),
                 &format!("--setenv=XDG_RUNTIME_DIR=/run/user/{}", self.uid),
                 "--setenv=TERM=linux",
+                &format!("--setenv={}", crate::game_overlay::title_env(title)),
                 &format!("--setenv=HOWFF_SAVE_TICKET={}", ticket.unwrap_or_default()),
+                &format!("--setenv=HOWFF_AUTO_RESUME={}", u8::from(ticket.is_none())),
                 "/bin/bash",
                 "-c",
                 launch,
@@ -102,11 +132,55 @@ fn running_frontend(unit: &str, game: &Path) -> bool {
                     exe.file_name().and_then(|name| name.to_str()),
                     Some("bash" | "sh" | "dash" | "sudo" | "env" | "nice" | "ffplay")
                 ) && (std::fs::read(path.join("cmdline")).is_ok_and(|args| {
-                    args.split(|byte| *byte == 0)
-                        .any(|arg| arg == game.as_os_str().as_encoded_bytes())
+                    let mut args = args.split(|byte| *byte == 0);
+                    args.clone().nth(1) != Some(b"run-game-overlay".as_slice())
+                        && args.any(|arg| arg == game.as_os_str().as_encoded_bytes())
                 }) || game.extension().is_some_and(|ext| ext == "sh")
                     && game.parent().is_some_and(|parent| exe.starts_with(parent)))
             })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solo_unit_follows_each_launcher_foreground_owner() {
+        let path = Path::new("/opt/howff/logs/launcher-game.log");
+        for (foreground, owner) in [
+            (ForegroundOrigin::BorrowedEs, "howff-launcher.service"),
+            (ForegroundOrigin::StandaloneUnit, "howff-launcher.service"),
+            (
+                ForegroundOrigin::OriginalWrapper,
+                "emulationstation.service",
+            ),
+        ] {
+            let solo = std::mem::ManuallyDrop::new(Solo {
+                unit: "howff-solo-test".into(),
+                uid: 1000,
+                foreground,
+            });
+            let command = solo
+                .command(
+                    "retroarch",
+                    "游戏 [A] $B",
+                    None,
+                    path,
+                    File::open("/dev/null").unwrap(),
+                )
+                .unwrap();
+            assert!(
+                command
+                    .get_args()
+                    .any(|arg| arg == "--setenv=HOWFF_GAME_TITLE=游戏 [A] $B")
+            );
+            assert_eq!(command.get_args().last().unwrap(), "retroarch");
+            for property in ["BindsTo", "After"] {
+                let expected = format!("--property={property}={owner}");
+                assert!(command.get_args().any(|arg| arg == expected.as_str()));
+            }
+        }
+    }
 }

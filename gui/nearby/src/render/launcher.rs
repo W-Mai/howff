@@ -4,12 +4,13 @@ use super::cartridge::{Label as CartridgeLabel, front as cartridge_front};
 use super::configuration::{hints as configuration_hints, panel as configuration_panel};
 use super::deck::{ActionAnchor, ActionLayout, ActorScope, Layer};
 use super::deferred::Pane;
+use super::dialog::overlay as confirmation_overlay;
 use super::focus_surface::{
     Cue::{Card, Dial, Row as RowCue},
     focus_shadow,
 };
 use super::management::{hints as management_hints, panel as management_panel};
-use super::saves::{hints as saves_hints, panel as saves_panel};
+use super::saves::{dialog as saves_dialog, hints as saves_hints, panel as saves_panel};
 use super::wifi::{heading as wifi_heading, hints as wifi_hints, panel as wifi_panel};
 use super::{
     chrome::{footer, header},
@@ -184,7 +185,7 @@ pub(super) fn deck(
                             border_color: SHELL_EDGE,
                             bg_color: BACKGROUND
                         ) [ActorScope::Layer(Layer::Room)] {
-                            room_pages (room, panel_metrics)
+                            room_pages (room, deck, panel_metrics)
                         }
                         View (height: metrics.shadow_height(), shrink: 0.0, bg_color: SHELL_EDGE)
                     }
@@ -420,6 +421,7 @@ fn overlay_contents(
                         padding: Padding::all(metrics.gap * 2),
                         row_gap: metrics.gap,
                         bg_color: BACKGROUND,
+                        container: true,
                         border_width: 2,
                         border_color: SHELL_EDGE
                     ) [
@@ -464,8 +466,8 @@ fn overlay_contents(
                             } else {
                                 Column (grow: 1.0, min_height: 0, min_width: 0) {
                                     if ${ state.wifi_active() } {
-                                        wifi_panel (state, metrics)
-                                    } else {
+                                            wifi_panel (state, metrics)
+                                        } else {
                                         Column (grow: 1.0, min_height: 0, min_width: 0) {
                                             if ${ state.overlay_kind() == "controls" } {
                                                 level_panel (state, display.settings(), metrics)
@@ -503,7 +505,7 @@ fn overlay_contents(
                                                 }
                                             }
                                         }
-                                    }
+                                        }
                                 }
                             }
                         }
@@ -553,6 +555,10 @@ fn overlay_contents(
                                 }
                             }
                         }
+                        if ${ state.saves().active() && matches!(state.saves().dialog_page(), crate::launcher::saves::Page::Options | crate::launcher::saves::Page::Location) } {
+                            saves_dialog (state.saves(), metrics)
+                        }
+                        confirmation_overlay (state.confirmation(), metrics)
                     }
                     View (height: metrics.shadow_height(), shrink: 0.0, bg_color: SHELL_EDGE)
                 }
@@ -1305,7 +1311,7 @@ fn action_glyph(action: crate::model::MenuAction) -> ActionGlyph {
         ShowFirmwareDetails => ActionGlyph::Firmware,
         ShowSaveDetails | ShowSaveManager | ShowStorage => ActionGlyph::Storage,
         FileManager => ActionGlyph::Library,
-        ShowPower | Poweroff => ActionGlyph::Power,
+        ShowPower | Poweroff | AutoLock | AutoSuspend => ActionGlyph::Power,
         Reboot => ActionGlyph::Restart,
         ShowExit | Exit | KeepNetworkExit => ActionGlyph::Exit,
         CycleTheme => ActionGlyph::Palette,
@@ -1530,11 +1536,11 @@ fn overlay_label(state: model!(Launcher), index: Option<usize>) -> Entity {
                         .map_or_else(
                             || {
                                 if text.management().active() {
-                                    text.management().title()
+                                    text.management().panel_heading()
                                 } else if text.saves().active() {
                                     text.saves().heading()
                                 } else if text.configuration().active() {
-                                    text.configuration().heading()
+                                    if text.configuration().section() == howff_menu::configuration::Section::Confirm { "游戏设置".into() } else { text.configuration().heading() }
                                 } else {
                                     text.overlay_title()
                                 }

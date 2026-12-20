@@ -122,7 +122,13 @@ impl Display {
 
     fn close_gui(&mut self) {
         drop(self.stdin.take());
-        drop(self.gui.take());
+        if self.gui.take().is_some() {
+            // OwnedChild has waited for the display even after forced termination.
+            #[cfg(target_os = "linux")]
+            if let Err(error) = howff_platform::cpu::recover(std::path::Path::new("/")) {
+                eprintln!("Restore CPU limit: {error}");
+            }
+        }
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
         }
@@ -170,6 +176,10 @@ impl Display {
                             })
                             .zip(value["launcher"].as_bool())
                             .map(|(rows, launcher)| Event::ListLayout(rows as usize, launcher))
+                    } else if value["event"] == "physical" {
+                        serde_json::from_value::<howff_menu::power::Input>(value["request"].clone())
+                            .ok()
+                            .map(|request| Event::Physical(request, monotonic()))
                     } else if value["event"] == "saves" {
                         serde_json::from_value::<howff_menu::saves::Request>(
                             value["request"].clone(),
@@ -341,7 +351,7 @@ impl Display {
         if delivery.event.requires_input_generation()
             && delivery.generation != Some(self.generation)
             || delivery.screen.is_some_and(|screen| screen != self.screen)
-            || matches!(&delivery.event, Event::Input(_, at) | Event::Launcher(_,_,at)|Event::Management(_,at)|Event::Wifi(_,at)|Event::Configuration(_,at)|Event::Saves(_,at) if *at < self.input_epoch)
+            || matches!(&delivery.event, Event::Input(_, at) | Event::Launcher(_,_,at)|Event::Management(_,at)|Event::Wifi(_,at)|Event::Configuration(_,at)|Event::Saves(_,at)|Event::Physical(_,at) if *at < self.input_epoch)
         {
             return Ok(None);
         }

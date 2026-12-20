@@ -370,11 +370,22 @@ pub fn run(id: &str) -> Result<()> {
             format!("XDG_RUNTIME_DIR=/run/user/{uid}"),
             "TERM=linux".into(),
         ];
-        args.extend(frontend_arguments(
-            &context,
-            &directory,
-            state.role == "host",
-        ));
+        let launch = frontend_arguments(&context, &directory, state.role == "host");
+        if context.overlay_frontend {
+            args.extend([
+                crate::game_overlay::title_env(&context.title),
+                howff_platform::arkos::application::EXECUTABLE
+                    .as_str()
+                    .into(),
+                "run-game-overlay".into(),
+                "paired".into(),
+                launch[0].clone(),
+                "--".into(),
+            ]);
+            args.extend(launch.into_iter().skip(1));
+        } else {
+            args.extend(launch);
+        }
         if let Some(runtime) =
             crate::core_runtime::directory(&context.core_id, context.core_elf_bits)?
         {
@@ -456,6 +467,14 @@ pub fn listening(state: &State) -> bool {
     let Ok(frontend) = fs::canonicalize(&context.frontend_path) else {
         return false;
     };
+    let expected = if context.overlay_frontend {
+        let Some(overlay) = crate::game_overlay::companion(&context.frontend_path) else {
+            return false;
+        };
+        overlay
+    } else {
+        frontend
+    };
     let group = format!("/system.slice/{}-game.service", state.unit());
     let Ok(processes) = fs::read_dir("/proc") else {
         return false;
@@ -471,7 +490,7 @@ pub fn listening(state: &State) -> bool {
             continue;
         }
         let root = process.path();
-        if fs::read_link(root.join("exe")).ok().as_ref() != Some(&frontend)
+        if !fs::read_link(root.join("exe")).is_ok_and(|exe| exe == expected)
             || !fs::read_to_string(root.join("cgroup")).is_ok_and(|text| {
                 text.lines()
                     .any(|line| line.rsplit(':').next() == Some(group.as_str()))

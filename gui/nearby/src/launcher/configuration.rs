@@ -220,6 +220,41 @@ impl Editor {
             .map(|d| format!("{}  /  {}", d.title, d.core))
             .unwrap_or_default()
     }
+
+    pub fn confirmation_snapshot(&self) -> Option<super::confirmation::Snapshot> {
+        use super::confirmation::{Copy, Kind, Snapshot, Symbol};
+        if !self.shown || self.section != Section::Confirm {
+            return None;
+        }
+        let document = self.document()?;
+        let status = self.snapshot_status();
+        let changed: Vec<_> = document
+            .fields
+            .iter()
+            .filter(|field| self.draft.contains_key(&field.id))
+            .map(|field| field.label.as_str())
+            .collect();
+        Some(Snapshot {
+            kind: Kind::Configuration,
+            copy: Copy {
+                title: "保存修改".into(),
+                item: match self.scope {
+                    Scope::Game => document.title.clone(),
+                    _ => self.scope.label().into(),
+                },
+                detail: changed.join("、"),
+                impact: if status.is_empty() {
+                    "设置将用于下次启动。".into()
+                } else {
+                    status
+                },
+                symbol: Symbol::Settings,
+                ..Default::default()
+            },
+            actions: (0..3).map(|index| self.snapshot_row(index).label).collect(),
+            selected: self.selected,
+        })
+    }
     fn snapshot_status(&self) -> String {
         let Some(view) = &self.view else {
             return String::new();

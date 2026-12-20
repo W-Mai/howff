@@ -1,6 +1,7 @@
 use howff_platform::arkos;
 mod files;
 pub mod launch;
+pub(crate) mod resume;
 
 use crate::configuration::ResolvedSavePaths;
 use crate::{Result, require};
@@ -271,7 +272,13 @@ impl Store {
                 records.push(record);
             }
         }
-        records.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.key.cmp(&b.key)));
+        let automatic = |record: &Record| record.kind == Kind::State && record.slot == Some(-1);
+        records.sort_by(|a, b| {
+            automatic(b)
+                .cmp(&automatic(a))
+                .then_with(|| b.modified.cmp(&a.modified))
+                .then_with(|| a.key.cmp(&b.key))
+        });
         self.records = records.iter().map(|r| (r.key.clone(), r.clone())).collect();
         let revision = hash(serde_json::to_vec(&records)?);
         Ok(Document {
@@ -320,12 +327,72 @@ impl Store {
         crate::system::write(&self.backup_path(&id, "json")?, &backup)?;
         Ok(id)
     }
+    fn protect_automatic(&self, state: &Path, revision: &str, verified: bool) -> Result<()> {
+        files::directory(self.root.parent().ok_or("备份目录缺失")?)?;
+        let _lock = crate::system::Lock::try_acquire(&self.root.with_extension("lock"))?;
+        self.recover()?;
+        let mut record = self.record(state, Kind::State, Some(-1), "上次自动存档".into())?;
+        require(record.revision == revision, "自动存档已变化，请重试")?;
+        let marker = self.root.join(format!(
+            "{}.automatic",
+            hash(state.as_os_str().as_encoded_bytes())
+        ));
+        let prior = files::read_manifest::<String>(&marker).ok().and_then(|id| {
+            let path = self.backup_path(&id, "json").ok()?;
+            let saved: Backup = files::read_manifest(&path).ok()?;
+            (saved.id == id
+                && saved.identity == self.identity
+                && saved.original.slot == Some(-1)
+                && Path::new(&saved.original.path) == state)
+                .then_some(saved)
+        });
+        if let Some(backup) = &prior
+            && backup.original.revision == revision
+            && crate::content::digest(&self.backup_path(&backup.id, "data")?)
+                .is_ok_and(|digest| digest == backup.digest)
+        {
+            return Ok(());
+        }
+        if verified {
+            record.source = SourceMatch::Matched;
+            record.core = self.identity.name.clone();
+        }
+        let id = self.capture(&record)?;
+        crate::system::write(&marker, &id)?;
+        if let Some(previous) = prior {
+            for extension in ["json", "data", "png"] {
+                let _ = fs::remove_file(self.backup_path(&previous.id, extension)?);
+            }
+        }
+        Ok(())
+    }
     pub fn backup_progress(&self) -> Result<()> {
         if self.paths.sram.is_file() {
             self.capture(&self.record(&self.paths.sram, Kind::Sram, None, "原进度".into())?)?;
         }
         Ok(())
     }
+    pub(crate) fn guard_in_game(&self, slot: i32, loading: bool) -> Result<()> {
+        files::directory(self.root.parent().ok_or("备份目录缺失")?)?;
+        let _lock = crate::system::Lock::try_acquire(&self.root.with_extension("lock"))?;
+        self.recover()?;
+        let path = self.paths.slot_path(slot);
+        if loading {
+            let record = self.record(&path, Kind::State, Some(slot), "载入存档".into())?;
+            require(record.can(Operation::Load), "存档核心不匹配")?;
+            return self.backup_progress();
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) => {
+                require(metadata.is_file(), "当前槽位类型无效")?;
+                self.capture(&self.record(&path, Kind::State, Some(slot), "游戏内存档".into())?)?;
+                Ok(())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub fn operate(&mut self, key: &str, revision: &str, operation: Operation) -> Result<Applied> {
         let mut result = Applied::default();
         files::directory(self.root.parent().ok_or("备份目录缺失")?)?;
@@ -344,6 +411,7 @@ impl Store {
                 });
             }
             Operation::Start => result.launch = Some(launch::Intent::Configured),
+            Operation::Fresh => result.launch = Some(launch::Intent::Fresh),
             Operation::Delete => {
                 if record.kind != Kind::Backup {
                     self.capture(&record)?;

@@ -32,6 +32,25 @@ pub enum Cue {
     LabelOn,
     LabelOff,
     RelayCatch,
+    Lock,
+    UnlockTap1,
+    UnlockTap2,
+    UnlockTap3,
+    Unlock,
+}
+
+#[cfg(target_os = "linux")]
+impl From<crate::launcher::power::Tone> for Cue {
+    fn from(value: crate::launcher::power::Tone) -> Self {
+        use crate::launcher::power::Tone;
+        match value {
+            Tone::Lock => Self::Lock,
+            Tone::Tap(1) => Self::UnlockTap1,
+            Tone::Tap(2) => Self::UnlockTap2,
+            Tone::Tap(_) => Self::UnlockTap3,
+            Tone::Open => Self::Unlock,
+        }
+    }
 }
 
 impl Cue {
@@ -181,6 +200,12 @@ struct Feedback {
 
 fn selection(view: &View) -> Option<String> {
     if view.launcher.enabled {
+        if let Some(confirmation) = &view.launcher.confirmation {
+            return Some(format!(
+                "launcher-confirmation:{:?}:{}",
+                confirmation.kind, confirmation.selected
+            ));
+        }
         if !view.launcher.overlay.is_empty() {
             return Some(format!(
                 "launcher-menu:{}:{}",
@@ -190,6 +215,9 @@ fn selection(view: &View) -> Option<String> {
         if view.launcher.navigation {
             return Some(format!("launcher-tab:{}", view.launcher.tab));
         }
+    }
+    if let Some(selected) = view.disconnect_confirmation {
+        return Some(format!("disconnect-confirmation:{selected}"));
     }
     match view.page {
         Page::Games if view.library.keyboard => {
@@ -481,7 +509,7 @@ mod tests {
 
     #[test]
     fn all_cues_are_finite_nonzero_and_unclipped() {
-        assert_eq!(bank::BANK.cues().len(), Cue::RelayCatch as usize + 1);
+        assert_eq!(bank::BANK.cues().len(), Cue::Unlock as usize + 1);
         for cue in bank::BANK.cues() {
             let mut mixer = AudioMixer::<4>::new(&bank::BANK, 48_000).unwrap();
             mixer

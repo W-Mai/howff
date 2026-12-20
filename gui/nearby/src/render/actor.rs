@@ -45,7 +45,7 @@ pub(super) fn follow(
     frames: query!(Entity, ActorFrame, optional Hidden, optional FollowBounds),
     scopes: query!(Entity, ActorScope),
     anchors: query!(Entity, ActorAnchor, ComputedRect),
-    actions: query!(Entity, ActionAnchor, ComputedRect),
+    actions: query!(Entity, ActionAnchor, ComputedRect, optional super::dialog::ConfirmationAction),
     resolved: res!(ResolvedFocus),
     pages: query!(super::selection::SelectionFrame),
     parents: query!(Parent),
@@ -59,12 +59,17 @@ pub(super) fn follow(
         Source::Room => &runtime.room,
     };
     let popup = runtime.state.launcher().popup();
+    let confirmation_kind = runtime.state.launcher().confirmation().kind();
+    let confirmation = confirmation_kind.is_some();
     let on_cartridge = popup.cartridge() && runtime.card_face.origin().is_some();
     // The cursor is a screen-space sprite. Seat it on the focused action
     // when the back is readable; it cannot stand on the thin turning edge.
     let hide_cursor = on_cartridge
         && (popup.progress() < Fixed::from_ratio(3, 4) || popup.detached_at().is_some());
-    if hide_cursor || session_owns_actor(state.page_key().page) {
+    if hide_cursor
+        || confirmation_kind == Some(crate::launcher::confirmation::Kind::System)
+        || session_owns_actor(state.page_key().page)
+    {
         for (entity, _, hidden, _) in frames {
             if hidden.is_none() {
                 commands.insert(entity, Hidden);
@@ -134,10 +139,12 @@ pub(super) fn follow(
                 ActionLayout::SaveCopy
             } else if runtime.state.launcher().saves().busy() {
                 ActionLayout::SavesProgress
-            } else if runtime.state.launcher().saves().modal() {
-                ActionLayout::SavesModal
             } else {
-                ActionLayout::SavesList
+                match runtime.state.launcher().saves().dialog_page() {
+                    crate::launcher::saves::Page::Browse => ActionLayout::SavesList,
+                    crate::launcher::saves::Page::Options => ActionLayout::SavesOptions,
+                    _ => ActionLayout::SavesModal,
+                }
             }
         } else if menu.configuration.is_some() {
             ActionLayout::Configuration
@@ -162,6 +169,11 @@ pub(super) fn follow(
                     | ActionLayout::ManagementProgress
             ) {
                 Some(0)
+            } else if matches!(
+                layout,
+                ActionLayout::SavesOptions | ActionLayout::SavesModal
+            ) {
+                Some(runtime.state.launcher().saves().dialog_selection())
             } else {
                 runtime.state.launcher().menu_selection()
             },
@@ -190,7 +202,9 @@ pub(super) fn follow(
             if layer == Layer::Actions {
                 selection.and_then(|index| {
                     action_anchor(
-                        actions.into_iter().map(|(entity, item, _)| (entity, item)),
+                        actions.into_iter().filter_map(|(entity, item, _, tag)| {
+                            (confirmation == tag.is_some_and(|tag| tag.0)).then_some((entity, item))
+                        }),
                         action_layout,
                         index,
                         inside,
@@ -263,6 +277,7 @@ fn actor_body(state: model!(DisplayState), deck: model!(super::deck::Deck)) -> E
     ui! {
         View (
             position: Position::Absolute,
+            visible: ${ deck.layer() != Layer::Actions || state.launcher().confirmation().kind().is_none() },
             left: ${
                 Dimension::Percent(
                     if carrying_chip(&state, &deck) {
