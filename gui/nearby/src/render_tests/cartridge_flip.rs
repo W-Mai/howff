@@ -63,9 +63,11 @@ fn open_actions(games: &View) -> View {
     open.launcher.overlay = games.entries[games.selected].name.clone();
     open.launcher.items = [
         (MenuAction::Play, "开始游戏"),
-        (MenuAction::Multiplayer, "联机"),
+        (MenuAction::ShowSaveManager, "存档"),
+        (MenuAction::Multiplayer, "和朋友玩"),
         (MenuAction::ToggleFavorite, "移出收藏"),
         (MenuAction::ShowGameDetails, "详情"),
+        (MenuAction::ShowGameSettings, "设置"),
     ]
     .into_iter()
     .map(|(action, title)| LauncherItem::available(action, title))
@@ -350,7 +352,12 @@ fn cartridge_action_flip_reverses_and_restores_its_game_and_launch_gestures() {
             paint_at(&mut app, &scene, base + 1168);
             assert_eq!(presence.progress(), Fixed::ONE);
             let mut previous = actions.clone();
-            previous.launcher.selected = 3;
+            previous.launcher.selected = previous
+                .launcher
+                .items
+                .iter()
+                .position(|item| item.action == MenuAction::ShowGameDetails)
+                .unwrap();
             update(&mut scene, &previous).unwrap();
             paint_at(&mut app, &scene, base + 1232);
             assert_eq!(presence.progress(), Fixed::ONE);
@@ -642,4 +649,196 @@ fn cartridge_turns_edge_on_and_both_faces_share_the_axis() {
             assert!((a - b).abs() < Fixed::from_int(2), "{step}: {a:?} vs {b:?}");
         }
     }
+}
+
+#[test]
+fn launch_transfers_only_the_selected_game_and_holds_until_handoff() {
+    for kind in [LibraryKind::Favorites, LibraryKind::Directory] {
+        for artwork in [true, false] {
+            let mut app = app([640, 480]);
+            let games = game_view(kind, artwork);
+            if artwork {
+                seed_art(&app, &games.artwork);
+            }
+            let mut scene = draw(&mut app, &games).unwrap();
+            for time in [16, 32, 500, 620] {
+                paint_at(&mut app, &scene, time);
+            }
+            let launcher = super::launcher(&mut app);
+            let face = app
+                .world
+                .resource::<state::DisplayRuntime>()
+                .unwrap()
+                .card_face
+                .clone();
+            let mut busy = games.clone();
+            busy.busy = true;
+            busy.launcher.inserting = true;
+            busy.launcher.transport_key = std::mem::take(&mut busy.launcher.key);
+            update(&mut scene, &busy).unwrap();
+            paint_at(&mut app, &scene, 640);
+            let flight = face.flight().expect("selected game has a visible source");
+            assert_eq!(
+                flight.shelf_index,
+                (kind == LibraryKind::Favorites).then_some(games.selected)
+            );
+            assert_eq!(face.title(), games.entries[games.selected].name);
+            if artwork {
+                assert_eq!(face.cover().token(), Some(71));
+            }
+            let assembly = if kind == LibraryKind::Directory {
+                416
+            } else {
+                0
+            };
+            if assembly > 0 {
+                paint_at(&mut app, &scene, 784);
+                let halfway = launcher.tray().unwrap();
+                assert!(halfway.fit > Fixed::ZERO && halfway.fit < Fixed::ONE);
+                assert_eq!(halfway.travel, Fixed::ZERO);
+                paint_at(&mut app, &scene, 968);
+                let fitted = launcher.tray().unwrap();
+                assert_eq!(fitted.casing, Fixed::ONE);
+                assert_eq!(fitted.press, Fixed::ZERO);
+            }
+            for time in [
+                656, 672, 704, 750, 820, 940, 984, 1032, 1120, 1168, 1300, 1800,
+            ]
+            .map(|t| t + assembly)
+            {
+                paint_at(&mut app, &scene, time);
+                assert_eq!(face.flight(), Some(flight));
+                assert!(!launcher.tray().unwrap().seated);
+            }
+            for time in [1840 + assembly, 2312] {
+                paint_at(&mut app, &scene, time);
+                assert!(launcher.tray().unwrap().seated);
+            }
+            update(&mut scene, &games).unwrap();
+            paint_at(&mut app, &scene, 2328);
+            assert!(face.flight().is_none());
+            assert!(launcher.tray().is_none());
+            busy.launcher.transport_key.push('x');
+            update(&mut scene, &busy).unwrap();
+            paint_at(&mut app, &scene, 2344);
+            assert!(face.flight().is_none());
+        }
+    }
+}
+
+#[test]
+fn rack_and_grid_share_game_identity_across_reversals_and_launches() {
+    use howff_menu::shelf::{Presentation, rack_window};
+    let mut app = app([480, 320]);
+    let mut home = game_view(LibraryKind::Favorites, true);
+    seed_art(&app, &home.artwork);
+    home.entries = (0..11)
+        .map(|i| {
+            let mut entry = home.entries[1].clone();
+            entry.key = format!("card-{i}");
+            entry.name = format!("Game {i}");
+            entry
+        })
+        .collect();
+    let page = |mode: Presentation, selected: usize| {
+        let mut g = home.clone();
+        g.library.total = home.entries.len();
+        let (first, cursor, n) = if mode == Presentation::Rack {
+            rack_window(selected, g.library.total)
+        } else {
+            (0, selected, 3)
+        };
+        g.entries = home
+            .entries
+            .iter()
+            .cycle()
+            .skip(first)
+            .take(n)
+            .cloned()
+            .collect();
+        g.library.position = selected + 1;
+        g.library.shelf = mode;
+        g.library.row_selected = cursor;
+        g.selected = cursor;
+        g.launcher.key = g.entries[cursor].key.clone();
+        g.launcher_shelf = None;
+        g.launcher_shelf = Some(Box::new(g.clone()));
+        g
+    };
+    let initial = page(Presentation::Grid, 1);
+    let mut scene = draw(&mut app, &initial).unwrap();
+    paint_at(&mut app, &scene, 500);
+    let shelf = scene.shelf.shelf();
+    assert!(!shelf.rack());
+    let first = page(Presentation::Rack, 1);
+    let second = page(Presentation::Rack, 2);
+    update(&mut scene, &first).unwrap();
+    paint_at(&mut app, &scene, 940);
+    assert_eq!(first.launcher.key, initial.launcher.key);
+    assert!(shelf.rack());
+    assert_eq!(shelf.turn(), Fixed::ZERO);
+    let rack = scene.shelf.clone();
+    let members = || {
+        rack.entries()
+            .entries()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+    };
+    let logical = || {
+        let mut rows = rack.entries().entries().collect::<Vec<_>>();
+        rows.sort_unstable_by_key(|(_, row)| row.index());
+        rows.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    let physical = members();
+    let mut expected = logical();
+    update(&mut scene, &second).unwrap();
+    paint_at(&mut app, &scene, 988);
+    expected.rotate_left(1);
+    assert_eq!(members(), physical);
+    assert_eq!(logical(), expected);
+    let offset = shelf.turn();
+    assert!(offset > Fixed::ZERO && offset < Fixed::ONE);
+    update(&mut scene, &first).unwrap();
+    expected.rotate_right(1);
+    assert_eq!(members(), physical);
+    assert_eq!(logical(), expected);
+    assert_eq!(shelf.turn(), offset - Fixed::ONE);
+    paint_at(&mut app, &scene, 1004);
+    let mut busy = first.clone();
+    busy.busy = true;
+    busy.launcher.inserting = true;
+    busy.launcher.transport_key = std::mem::take(&mut busy.launcher.key);
+    update(&mut scene, &busy).unwrap();
+    paint_at(&mut app, &scene, 1052);
+    let face = app
+        .world
+        .resource::<state::DisplayRuntime>()
+        .unwrap()
+        .card_face
+        .clone();
+    assert_eq!(face.flight().unwrap().shelf_index, Some(first.selected));
+    assert_eq!(face.title(), initial.entries[initial.selected].name);
+    assert!(face.rack_shell());
+    update(&mut scene, &first).unwrap();
+    paint_at(&mut app, &scene, 1700);
+    let mut catalog = first.clone();
+    catalog.launcher.tab = 1;
+    catalog.launcher.key.clear();
+    catalog.library.kind = LibraryKind::Platforms;
+    catalog.library.shelf = Presentation::Grid;
+    catalog.platforms = true;
+    catalog.selected = 0;
+    catalog.launcher_catalog = Some(Box::new(catalog.clone()));
+    update(&mut scene, &catalog).unwrap();
+    paint_at(&mut app, &scene, 2400);
+    assert_eq!(scene.deck.expansion(), Fixed::ONE);
+    update(&mut scene, &first).unwrap();
+    paint_at(&mut app, &scene, 3100);
+    assert_eq!(scene.deck.expansion(), Fixed::ZERO);
+    assert_eq!(shelf.rack_index().position, 2);
+    assert_eq!(scene.shelf.selected(), Some(first.selected));
+    update(&mut scene, &initial).unwrap();
+    paint_at(&mut app, &scene, 3600);
+    assert!(!shelf.rack());
+    assert_eq!(scene.shelf.selected(), Some(initial.selected));
 }

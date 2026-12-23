@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tomllib
 
@@ -219,11 +218,20 @@ def main():
             [str(cargo), "fmt", "--manifest-path", str(MANIFEST), "--check"],
             environment,
         )
-        formatter = shutil.which("xrune-fmt", path=environment["PATH"])
-        if formatter:
-            for path in sorted((MANIFEST.parent / "src").rglob("*.rs")):
-                if "ui!" in path.read_text():
-                    run([formatter, str(path), "--check"], environment)
+        formatter = f"mircc@{locked_dependencies()['mirui']}"
+        run(
+            [
+                "uvx",
+                *([] if args.fetch else ["--offline"]),
+                formatter,
+                "fmt",
+                "--check",
+                "src",
+                "examples",
+            ],
+            environment,
+            cwd=MANIFEST.parent,
+        )
     inputs = build_inputs()
     common = ["--manifest-path", str(MANIFEST), "--locked", "--offline"]
     if args.action == "check":

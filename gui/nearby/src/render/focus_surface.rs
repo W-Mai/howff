@@ -1,6 +1,7 @@
 use super::style::{ACCENT, DIVIDER, Metrics, SHELL_EDGE, WARNING};
+use crate::render::motion::timing::{INTERACTIVE, SNAPPY};
 use mirui::{
-    anim::{INTERACTIVE, SNAPPY, Spring},
+    anim::Spring,
     core::reactive::effect_with_widget,
     ecs::DeltaTimeMs,
     prelude::*,
@@ -36,7 +37,9 @@ pub(super) fn focus_shadow(selected: prop!(bool), cue: Cue, metrics: Metrics) ->
         cue,
     };
     let node = ui! {
-        View (height: metrics.shadow_height(), min_width: 0, shrink: 0.0) [edge]
+        View (height: metrics.shadow_height(), min_width: 0, shrink: 0.0) [
+            edge,
+        ]
     };
     effect_with_widget(node, move || target.set(selected.get()));
     node

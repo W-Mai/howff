@@ -36,8 +36,10 @@ fn capture(name: bool, exporter: &mut vector_capture::Export) -> Result<Value, S
         ColorFormat::RGBA8888,
         (|_, _| {}) as fn(&[u8], PhysicalRect),
     );
-    let mut app = App::new(surface);
-    app.with_default_widgets().with_default_systems();
+    let mut app = App::builder(surface)
+        .with_config(crate::render::APP_CONFIG)
+        .build();
+    app.with_default_systems();
     render::install(&mut app)?;
     let root = app.spawn_root().id();
     if name {

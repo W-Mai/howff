@@ -3,7 +3,7 @@ use crate::launcher::power::{Phase, Power, PowerHandle};
 use mirui::prelude::*;
 use mirui::render::{command::DrawCommand, path::Path, raster::FillRule, scene::Paint};
 use mirui::types::{Point, Transform};
-use mirui::ui::widgets::{Image, Text, TextAlign::Center};
+use mirui::ui::widgets::TextAlign::Center;
 
 const BLACK: Color = Color::rgb(12, 13, 15);
 const LIP: Color = Color::rgb(202, 131, 86);
@@ -34,18 +34,35 @@ pub(super) fn layer(state: model!(Power), metrics: Metrics) -> Entity {
     let charging = state.clone();
     ui! {
         View (
-            position: Position::Absolute, top: 0, left: 0,
-            width: Dimension::percent(100), height: Dimension::percent(100), container: true,
-        ) [mirui::ui::IgnoreHitTest] {
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            container: true
+        ) [
+            mirui::ui::IgnoreHitTest,
+        ] {
             if ${ state.left().is_some() && state.phase() == Phase::Awake } {
                 meter (left, metrics, false)
             }
             if ${ state.right().is_some() && state.phase() == Phase::Awake } {
                 meter (right, metrics, true)
             }
-            if ${ matches!(state.phase(), Phase::Closing | Phase::Off | Phase::Suspended | Phase::Opening) } {
-                View (position: Position::Absolute, left: 0, top: 0,
-                    width: Dimension::percent(100), height: Dimension::percent(100)) [Aperture { state: aperture }]
+            if ${
+                matches!(
+                    state.phase(), Phase::Closing | Phase::Off | Phase::Suspended | Phase::Opening
+                )
+            } {
+                View (
+                    position: Position::Absolute,
+                    left: 0,
+                    top: 0,
+                    width: Dimension::percent(100),
+                    height: Dimension::percent(100)
+                ) [
+                    Aperture { state: aperture },
+                ]
             }
             if ${ state.phase() == Phase::Charging } {
                 charging_screen (charging)
@@ -175,31 +192,81 @@ pub(super) fn aperture(state: model!(component.state, watch(closure)), paint: pa
 #[compose]
 fn charging_screen(state: model!(Power)) -> Entity {
     ui! {
-        Column (id: "charging-standby", position: Position::Absolute, left: 0, top: 0,
-            width: Dimension::percent(100), height: Dimension::percent(100), bg_color: BLACK,
-            align: AlignItems::Center, justify: JustifyContent::Center, row_gap: 14) {
+        Column (
+            id: "charging-standby",
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            bg_color: BLACK,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            row_gap: 14
+        ) {
             View (width: 172, height: 64, shrink: 0.0, container: true) {
-                View (width: 132, height: 56, position: Position::Absolute, left: 8, top: 4, bg_color: CHARGE_SHELL)
-                Row (width: 148, height: 48, position: Position::Absolute, top: 8, left: 0,
-                    align: AlignItems::Center) {
-                    Row (width: 140, height: 48, shrink: 0.0, bg_color: CHARGE_SHELL,
-                        justify: JustifyContent::Center, align: AlignItems::Center, column_gap: 4) {
+                View (
+                    width: 132,
+                    height: 56,
+                    position: Position::Absolute,
+                    left: 8,
+                    top: 4,
+                    bg_color: CHARGE_SHELL
+                )
+                Row (
+                    width: 148,
+                    height: 48,
+                    position: Position::Absolute,
+                    top: 8,
+                    left: 0,
+                    align: AlignItems::Center
+                ) {
+                    Row (
+                        width: 140,
+                        height: 48,
+                        shrink: 0.0,
+                        bg_color: CHARGE_SHELL,
+                        justify: JustifyContent::Center,
+                        align: AlignItems::Center,
+                        column_gap: 4
+                    ) {
                         walk 0..CELL_COUNT with index {
                             charge_cell (state, index)
                         }
                     }
                     View (width: 8, height: 22, shrink: 0.0, bg_color: CHARGE_LIGHT)
                 }
-                View (width: 124, height: 2, position: Position::Absolute, left: 8, top: 4, bg_color: CHARGE_LIGHT)
-                Image (width: 25, height: 25, position: Position::Absolute, left: 148, top: 19,
-                    color: CHARGE_INK, viewbox: 16, src: super::device_status::PLUG_GLYPH,
-                    transform: ${ Transform::translate(Fixed::from_int(state.charging().connector), Fixed::ZERO) })
+                View (
+                    width: 124,
+                    height: 2,
+                    position: Position::Absolute,
+                    left: 8,
+                    top: 4,
+                    bg_color: CHARGE_LIGHT
+                )
+                Image (
+                    width: 25,
+                    height: 25,
+                    position: Position::Absolute,
+                    left: 148,
+                    top: 19,
+                    color: CHARGE_INK,
+                    viewbox: 16,
+                    src: super::device_status::PLUG_GLYPH,
+                    transform: ${ Transform::translate(Fixed::from_int(state.charging().connector), Fixed::ZERO) }
+                )
             }
             Text (
                 text: ${ state.charging().percent.map_or_else(|| "—".into(), |value| format!("{value}%")) },
-                font: TITLE_FONT, font_size: TITLE_SIZE, text_color: CHARGE_INK, height: 32, width: 172,
+                font: TITLE_FONT,
+                font_size: TITLE_SIZE,
+                text_color: CHARGE_INK,
+                height: 32,
+                width: 172,
                 paragraph: super::widgets::paragraph(Center, 1)
-            ) [FONT_PAINT]
+            ) [
+                FONT_PAINT,
+            ]
         }
     }
 }
@@ -207,10 +274,19 @@ fn charging_screen(state: model!(Power)) -> Entity {
 #[compose]
 fn charge_cell(state: model!(Power), index: u8) -> Entity {
     ui! {
-        Column (width: 18, height: 34, shrink: 0.0, justify: JustifyContent::FlexEnd,
-            bg_color: ${ cell_color(state.charging(), index) }) {
+        Column (
+            width: 18,
+            height: 34,
+            shrink: 0.0,
+            justify: JustifyContent::FlexEnd,
+            bg_color: ${ cell_color(state.charging(), index) }
+        ) {
             View (width: 18, height: 4, bg_color: CHARGE_INTERIOR)
-            View (width: 18, height: 3, bg_color: ${ if cell_filled(state.charging(), index) { CELL_SHADE } else { CHARGE_INTERIOR } })
+            View (
+                width: 18,
+                height: 3,
+                bg_color: ${ if cell_filled(state.charging(), index) { CELL_SHADE } else { CHARGE_INTERIOR } }
+            )
         }
     }
 }
@@ -244,18 +320,28 @@ fn lock_glyph(state: model!(Power)) -> Entity {
         View (width: 27, height: 27, shrink: 0.0, container: true) {
             Image (
                 src: path!(M 8 2 H 16 V 4 H 18 V 11 H 16 V 5 H 14 V 4 H 10 V 5 H 8 V 11 H 6 V 4 H 8 Z),
-                position: Position::Absolute, left: 0, top: 0,
-                width: 27, height: 27, color: LOCK_ACCENT, viewbox: 24,
+                position: Position::Absolute,
+                left: 0,
+                top: 0,
+                width: 27,
+                height: 27,
+                color: LOCK_ACCENT,
+                viewbox: 24,
                 transform: ${
                     Transform::translate(hinge_x, hinge_y)
                         .compose(&Transform::rotate_deg(state.latch() * 28))
                         .compose(&Transform::translate(-hinge_x, -hinge_y))
-                },
+                }
             )
             Image (
                 src: path!(M 3 10 H 21 V 22 H 3 Z M 11 14 V 18 H 13 V 14 Z),
-                position: Position::Absolute, left: 0, top: 0,
-                width: 27, height: 27, color: LOCK_ACCENT, viewbox: 24,
+                position: Position::Absolute,
+                left: 0,
+                top: 0,
+                width: 27,
+                height: 27,
+                color: LOCK_ACCENT,
+                viewbox: 24
             )
         }
     }
@@ -265,29 +351,60 @@ fn lock_glyph(state: model!(Power)) -> Entity {
 fn challenge(state: model!(Power)) -> Entity {
     ui! {
         Column (
-            position: Position::Absolute, left: 0, top: 0,
-            width: Dimension::percent(100), height: Dimension::percent(100),
-            align: AlignItems::Center, justify: JustifyContent::Center,
-            row_gap: 12, bg_color: LOCK_FACE, container: true,
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            row_gap: 12,
+            bg_color: LOCK_FACE,
+            container: true
         ) {
             lock_glyph (state)
             Text (
-                "连按同一键三次", width: Dimension::percent(100), height: 28,
-                font: TITLE_FONT, font_size: 21, text_color: LOCK_INK,
-                paragraph: super::widgets::paragraph(Center, 1),
-            ) [FONT_PAINT]
+                "连按同一键三次",
+                width: Dimension::percent(100),
+                height: 28,
+                font: TITLE_FONT,
+                font_size: 21,
+                text_color: LOCK_INK,
+                paragraph: super::widgets::paragraph(Center, 1)
+            ) [
+                FONT_PAINT,
+            ]
             Text (
                 text: ${ if state.key().is_empty() { "—".into() } else { state.key() } },
-                min_width: 38, width: Dimension::Content, height: 35,
-                padding: Padding { left: 7.into(), right: 7.into(), ..Default::default() },
-                bg_color: LOCK_TRACK, border_width: 1, border_color: LOCK_EDGE,
-                font: TITLE_FONT, font_size: 19, text_color: LOCK_INK,
-                paragraph: super::widgets::paragraph(Center, 1),
-            ) [FONT_PAINT]
-            Row (width: Dimension::percent(100), height: 8, justify: JustifyContent::Center, column_gap: 5) {
+                min_width: 38,
+                width: Dimension::Content,
+                height: 35,
+                padding: Padding {
+                    left: 7.into(),
+                    right: 7.into(),
+                    ..Default::default()
+                },
+                bg_color: LOCK_TRACK,
+                border_width: 1,
+                border_color: LOCK_EDGE,
+                font: TITLE_FONT,
+                font_size: 19,
+                text_color: LOCK_INK,
+                paragraph: super::widgets::paragraph(Center, 1)
+            ) [
+                FONT_PAINT,
+            ]
+            Row (
+                width: Dimension::percent(100),
+                height: 8,
+                justify: JustifyContent::Center,
+                column_gap: 5
+            ) {
                 walk 0_u8..3 with index {
                     View (
-                        width: 26, height: 8, border_width: 1,
+                        width: 26,
+                        height: 8,
+                        border_width: 1,
                         bg_color: ${ if index < state.taps() { LOCK_ACCENT } else { LOCK_TRACK } },
                         border_color: ${ if index < state.taps() { LOCK_ACCENT } else { LOCK_EDGE } },
                         transform: ${
@@ -320,12 +437,18 @@ fn meter(state: model!(Power), metrics: Metrics, volume: bool) -> Entity {
             position: Position::Absolute,
             left: if volume { Dimension::percent(100) } else { inset.into() },
             top: Dimension::percent(50),
-            width: 54, height: 132, align: AlignItems::Center, justify: JustifyContent::Center,
-            row_gap: 5, bg_color: BACKGROUND, border_width: 1, border_color: DIVIDER,
+            width: 54,
+            height: 132,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            row_gap: 5,
+            bg_color: BACKGROUND,
+            border_width: 1,
+            border_color: DIVIDER,
             transform: ${
                 Transform::translate(
-                    (Fixed::ONE - reading(&position, volume).map_or(Fixed::ZERO, |m| m.position)) *
-                        if volume { 66 } else { -66 }
+                    (Fixed::ONE - reading(&position, volume).map_or(Fixed::ZERO, |m| m.position))
+                        * if volume { 66 } else { -66 }
                         - if volume { Fixed::from_int(54 + inset) } else { Fixed::ZERO },
                     Fixed::from_int(-66),
                 )
@@ -335,22 +458,55 @@ fn meter(state: model!(Power), metrics: Metrics, volume: bool) -> Entity {
                 Row (height: 19, column_gap: 2) {
                     Image (
                         src: path!(M 1 5 H 4 L 9 1 V 15 L 4 11 H 1 Z),
-                        width: 17, height: 17, color: FOREGROUND, viewbox: 16
+                        width: 17,
+                        height: 17,
+                        color: FOREGROUND,
+                        viewbox: 16
                     )
                     if ${ reading(&badge, volume).is_some_and(|m| m.level.muted || m.level.value == Some(0)) } {
-                        Image (src: path!(M 1 3 L 3 1 L 8 6 L 13 1 L 15 3 L 10 8 L 15 13 L 13 15 L 8 10 L 3 15 L 1 13 L 6 8 Z), width: 9, height: 9, color: ACCENT, viewbox: 16)
+                        Image (
+                            src: path!(
+                                M 1 3 L 3 1 L 8 6 L 13 1 L 15 3 L 10 8 L 15 13 L 13 15 L 8 10 L 3 15 L 1 13 L 6 8
+                                Z
+                            ),
+                            width: 9,
+                            height: 9,
+                            color: ACCENT,
+                            viewbox: 16
+                        )
                     }
                 }
             } else {
                 Image (
-                    src: path!(M 7 0 H 9 V 3 H 7 Z M 7 13 H 9 V 16 H 7 Z M 0 7 H 3 V 9 H 0 Z M 13 7 H 16 V 9 H 13 Z M 5 5 H 11 V 11 H 5 Z),
-                    width: 19, height: 19, color: FOREGROUND, viewbox: 16
+                    src: path!(
+                        M 7 0 H 9 V 3 H 7 Z M 7 13 H 9 V 16 H 7 Z M 0 7 H 3 V 9 H 0 Z M 13 7 H 16 V 9 H
+                        13 Z M 5 5 H 11 V 11 H 5 Z
+                    ),
+                    width: 19,
+                    height: 19,
+                    color: FOREGROUND,
+                    viewbox: 16
                 )
             }
             Column (width: 10, height: 69, bg_color: PANEL, justify: JustifyContent::FlexEnd) {
-                View (width: 10, height: ${ Dimension::Percent(reading(&fill, volume).map_or(Fixed::ZERO, |m| m.fill) * 100) }, bg_color: ACCENT)
+                View (
+                    width: 10,
+                    height: ${ Dimension::Percent(reading(&fill, volume).map_or(Fixed::ZERO, |m| m.fill) * 100) },
+                    bg_color: ACCENT
+                )
             }
-            text_block (${ reading(&number, volume).and_then(|m| m.level.value).map_or_else(String::new, |value| value.to_string()) }, FOREGROUND, TITLE_SIZE, Center, 0, 1)
+            text_block (
+                ${
+                    reading(&number, volume)
+                        .and_then(|m| m.level.value)
+                        .map_or_else(String::new, |value| value.to_string())
+                },
+                FOREGROUND,
+                TITLE_SIZE,
+                Center,
+                0,
+                1
+            )
         }
     }
 }

@@ -73,8 +73,12 @@ mod boundary_tests {
 
     #[test]
     fn live_full_shelf_preserves_component_and_compressed_cache_ownership() {
-        let mut app = App::headless(640, 480);
-        app.with_default_widgets().with_default_systems();
+        let mut app = App::builder(mirui::surface::framebuf::FramebufSurface::headless(
+            640, 480,
+        ))
+        .with_config(crate::render::APP_CONFIG)
+        .build();
+        app.with_default_systems();
         crate::render::install(&mut app).unwrap();
         let (state, deck) = {
             let display = app
@@ -108,7 +112,7 @@ mod boundary_tests {
         crate::render::paint_at(&mut app, 2400).unwrap();
         crate::render::paint_at(&mut app, 2417).unwrap();
         assert_eq!(deck.expansion(), Fixed::ONE);
-        assert!(app.world.has::<mirui::ui::OffscreenRender>(source));
+        assert!(!app.world.has::<mirui::ui::OffscreenRender>(source));
         view.launcher.tab = 0;
         deck.present(&view);
         crate::render::paint_at(&mut app, 2600).unwrap();
@@ -121,8 +125,10 @@ mod boundary_tests {
 
     #[test]
     fn cached_to_direct_replaces_the_complete_representation_once() {
-        let mut app = App::headless(64, 48);
-        app.with_default_widgets().with_default_systems();
+        let mut app = App::builder(mirui::surface::framebuf::FramebufSurface::headless(64, 48))
+            .with_config(crate::render::APP_CONFIG)
+            .build();
+        app.with_default_systems();
         crate::render::install(&mut app).unwrap();
         let state = app
             .world
@@ -193,31 +199,22 @@ pub(super) struct SettledLayerCache {
 #[system(order = Animation)]
 pub(super) fn settled_layer(
     runtime: res!(super::state::DisplayRuntime),
-    outputs: res!(mirui::ui::Outputs<mirui::ui::WidgetTexture>),
     nodes: query!(Entity, SettledLayerCache, optional mirui::ui::OffscreenRender),
     commands: commands!(),
 ) {
     let gpu = cfg!(any(feature = "gpu", test));
-    let viewport_settled = runtime.deck.viewport_settled();
+    // The thumbnail strip owns its own capture. The full shelf is only a
+    // cacheable backdrop behind an overlay, never during the deck transition.
+    let backdrop = runtime.deck.viewport_settled()
+        && runtime.deck.expansion() == Fixed::ZERO
+        && (!runtime.deck.enabled() || runtime.deck.layer() != super::deck::Layer::Shelf);
     for (entity, layer, output) in nodes {
-        // Content and focus animate independently. A completed content output
-        // can survive its parent's transform; new captures wait for it to settle.
-        let reusable = output.is_some() && outputs.get(entity).is_some();
-        // The retained shelf contains card motion; loading and actor timelines
-        // belong to separate layers and cannot keep its pixels uncached.
-        let content_settled = if layer.backdrop {
-            layer.state.card_motion().cards_settled()
-        } else {
-            layer.state.motion().settled()
-        };
-        let active_full_shelf = layer.backdrop
-            && runtime.deck.enabled()
-            && runtime.deck.layer() == super::deck::Layer::Shelf
-            && runtime.deck.expansion() == Fixed::ZERO;
         let cached = gpu
-            && !active_full_shelf
-            && (!layer.backdrop || viewport_settled || reusable)
-            && content_settled;
+            && if layer.backdrop {
+                backdrop && layer.state.card_motion().cards_settled()
+            } else {
+                layer.state.motion().settled()
+            };
         if cached && output.is_none() {
             commands.insert(entity, mirui::ui::OffscreenRender::default());
         } else if !cached && output.is_some() {

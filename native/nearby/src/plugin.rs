@@ -85,7 +85,7 @@ mod tests {
             target: "aarch64-unknown-linux-musl".into(),
             host_api: howff_platform::plugin::HOST_API,
             plugin_api: PLUGIN_API,
-            mirui_abi: "mirui-0.56.0".into(),
+            mirui_abi: crate::compat::MIRUI_ABI.into(),
             capabilities: vec!["paths".into(), "launch".into()],
             payload_sha256: format!("{:x}", Sha256::digest(payload)),
             signature: String::new(),
@@ -103,7 +103,7 @@ mod tests {
         let admitted = admit(
             &bytes,
             payload,
-            requirements("aarch64-unknown-linux-musl", "mirui-0.56.0"),
+            requirements("aarch64-unknown-linux-musl", crate::compat::MIRUI_ABI),
             &key,
         )
         .unwrap();
@@ -120,7 +120,7 @@ mod tests {
             admit(
                 &bytes,
                 b"tampered",
-                requirements("aarch64-unknown-linux-musl", "mirui-0.56.0"),
+                requirements("aarch64-unknown-linux-musl", crate::compat::MIRUI_ABI),
                 &key,
             )
             .is_err()
@@ -130,7 +130,7 @@ mod tests {
             admit(
                 &bytes,
                 payload,
-                requirements("aarch64-unknown-linux-musl", "mirui-0.56.0"),
+                requirements("aarch64-unknown-linux-musl", crate::compat::MIRUI_ABI),
                 &wrong,
             )
             .is_err()

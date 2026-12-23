@@ -1,10 +1,11 @@
 use crate::catalog::Entry;
-use crate::saves::resume::Status;
+use crate::saves::resume::SaveProfile;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 type Query = (u64, Entry);
-type Reply = (u64, Option<Status>);
+use howff_menu::saves::Photograph;
+type Reply = (u64, Option<SaveProfile>, Option<Photograph>);
 
 #[derive(Default)]
 pub(super) struct Service {
@@ -13,19 +14,20 @@ pub(super) struct Service {
     generation: u64,
     in_flight: bool,
     focused: Option<PathBuf>,
-    status: Option<Status>,
+    status: Option<SaveProfile>,
     menu_status: Option<bool>,
+    pub(super) photo: Option<Photograph>,
 }
 
-fn lookup(entry: &Entry) -> Option<Status> {
-    if let Some(status) = Status::cached(entry.path())
+fn lookup(entry: &Entry) -> Option<SaveProfile> {
+    if let Some(status) = SaveProfile::cached(entry.path())
         && status.available().is_some()
     {
         return Some(status);
     }
     let (context, snapshot) = super::configuration::read_save_paths(entry).ok()?;
-    let status = Status::resolve(&context, &snapshot).ok()?;
-    if status.available() == Some(true) {
+    let status = SaveProfile::resolve(&context, &snapshot).ok()?;
+    if status.available().is_some() {
         let _ = status.persist();
     }
     Some(status)
@@ -47,6 +49,7 @@ impl Service {
         self.generation = self.generation.wrapping_add(1);
         self.focused = None;
         self.status = None;
+        self.photo = None;
         self.queued = None;
     }
 
@@ -56,8 +59,8 @@ impl Service {
         self.menu_status = self
             .status
             .as_ref()
-            .and_then(Status::available)
-            .or_else(|| Status::cached(entry.path())?.available());
+            .and_then(SaveProfile::available)
+            .or_else(|| SaveProfile::cached(entry.path())?.available());
         if self.menu_status.is_none() {
             self.enqueue(entry);
         }
@@ -80,7 +83,9 @@ impl Service {
                 .name("resume-status".into())
                 .spawn(move || {
                     while let Ok((generation, entry)) = input.recv() {
-                        if output.send((generation, lookup(&entry))).is_err() {
+                        let status = lookup(&entry);
+                        let photo = status.as_ref().and_then(SaveProfile::photograph);
+                        if output.send((generation, status, photo)).is_err() {
                             break;
                         }
                     }
@@ -96,10 +101,11 @@ impl Service {
         let Some((send, receive)) = &self.channel else {
             return;
         };
-        for (generation, status) in receive.try_iter() {
+        for (generation, status, photo) in receive.try_iter() {
             self.in_flight = false;
             if generation == self.generation {
                 self.status = status;
+                self.photo = photo;
                 self.queued = None;
             }
         }
@@ -129,9 +135,15 @@ mod tests {
             ..Service::default()
         };
 
-        results.send((0, None)).unwrap();
+        results.send((0, None, None)).unwrap();
         service.poll();
         assert_eq!(service.label(), "继续游戏");
+        service.invalidate();
+        results
+            .send((0, None, Some(Photograph::default())))
+            .unwrap();
+        service.poll();
+        assert!(service.photo.is_none());
         assert!(!service.in_flight);
     }
 }

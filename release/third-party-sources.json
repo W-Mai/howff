@@ -18,9 +18,9 @@
     "released_binary_sha256": "a874e1df5c862972d3c3220d38a69d043830b10122e23f49462c1d84597b301e"
   },
   "rust": {
-    "source_archive": "howff-0.19.0-rust-sources.tar.gz",
-    "locked_crates": 200,
-    "included_crates": 200
+    "source_archive": "howff-0.20.0-rust-sources.tar.gz",
+    "locked_crates": 202,
+    "included_crates": 202
   },
   "netplay_compression": {
     "schema": 1,
@@ -186,14 +186,14 @@
     "sha256": "c2ba9413b9df23b3d5e8e769f78102646e7d62c942919fc1fb099133b90d14ef"
   },
   "renderer": {
-    "version": "0.56.0",
-    "mirx_version": "0.56.0",
-    "sha256": "76298d31e79b7ce63edaf4b8556d347250500721baba1d1bca326a2b6d696075",
-    "source_sha256": "11cf9611126b4a37a4275437ec1c088d8933cda0533c766f657f96b351b0d68c",
-    "cargo_lock_sha256": "238e56d69f7db2fb2be04516ac5ea9f243d9fb0004c96d37cad173772d87c1cd",
-    "mirui_crate_sha256": "c1fe6aa364fb4d7feb43e085cec92dd7480e8a35758dd9234277584c61f500b9",
-    "mirui_macros_crate_sha256": "a6e7004d8a3a6be495a765c36418b120dbe011a0de889f26fbfcd9bf686fb1c4",
-    "mirx_crate_sha256": "e81734fa8e9d0796dadd9cdb244825c5de8fcf7eb1b1ef16e8321edacd9ac61f"
+    "version": "0.63.0",
+    "mirx_version": "0.63.0",
+    "sha256": "67f07002b47ef2f4615e014d3f5509a51daeb88b0c9f22022b50ba4ff7f46cd4",
+    "source_sha256": "26d8635a646abc4054a1de4d3e7f5c7bce6ae75a21b0995750748408f51f9c3b",
+    "cargo_lock_sha256": "f5bd28889869c05d93cbb4ec075e73324dc27f0816d7594c9b2c7bb1792f83cc",
+    "mirui_crate_sha256": "e364f89a8458e5bdb24dd7b7035bb98a20fc2848de54960c881c38498f6576ba",
+    "mirui_macros_crate_sha256": "c546125a82866bd1eebe5cc6a0b937853764c8a92d8f0862008803594fe85c19",
+    "mirx_crate_sha256": "ab873a2b2fd522ba5419faafceb75b2774f7449d5db0d8976e53b1d51a71d11c"
   },
   "sdl2": {
     "version": "2.32.10",
@@ -208,18 +208,18 @@
       "target": "aarch64-linux-gnu",
       "upstream_version": "1.22.2",
       "upstream_sha256": "245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232",
-      "source_sha256": "daec5c53c73e3be55c0cf64fc6b64fe3c994e98b888263e43a16431dfe64dc69",
-      "bytes": 16443152,
-      "sha256": "0abef3f31a5e592bc382639382da21219a6dbb0bb5ccef655026f8532bbb2925"
+      "source_sha256": "4aa812bdb3fc3c2470ce77652071009d78c6d0ae57d1c791e62a79e0e540197d",
+      "bytes": 13608216,
+      "sha256": "4f2fd683b90479a1450a8382394151c6e7edfd502a48f48b8c1382e5bdf423a3"
     },
     {
       "schema": 1,
       "target": "arm-linux-gnueabihf",
       "upstream_version": "1.22.2",
       "upstream_sha256": "245ef18c8fa8fbd9fbb5eb25cf43e17c6aace2f95c1ed99873cbd794012bb232",
-      "source_sha256": "daec5c53c73e3be55c0cf64fc6b64fe3c994e98b888263e43a16431dfe64dc69",
-      "bytes": 16334452,
-      "sha256": "2f0a714e3530bd7bdf00e02cbc3b0e237d740b4bedfb870754a571651f380609"
+      "source_sha256": "4aa812bdb3fc3c2470ce77652071009d78c6d0ae57d1c791e62a79e0e540197d",
+      "bytes": 11192168,
+      "sha256": "b5d57db08916e613361395eee2cd6a43e6942a0a7c2a1e80353c2fe7b77c07dc"
     }
   ]
 }

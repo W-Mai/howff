@@ -287,9 +287,25 @@ mod library_tests {
         browser.favorites();
         assert_eq!(browser.current().unwrap().key(), link.key());
         assert!(browser.game().is_none());
+        browser.personal.shelf = shelf::Presentation::Rack;
+        browser.dispatch("right").unwrap();
+        assert!(browser.game().is_some());
+        let game_key = browser.current().unwrap().key();
+        let rack = browser.view();
+        assert_eq!(rack["library"]["shelf"], "rack");
+        assert_eq!(
+            rack["entries"][rack["selected"].as_u64().unwrap() as usize]["key"],
+            game_key
+        );
+        browser.personal.shelf = shelf::Presentation::Grid;
+        assert_eq!(browser.current().unwrap().key(), game_key);
+        browser.personal.shelf = shelf::Presentation::Rack;
+        browser.dispatch("left").unwrap();
+        assert!(browser.game().is_none());
         browser.personal.favorites.clear();
         browser.favorites();
         assert_eq!(browser.current().unwrap().key(), link.key());
+        assert_eq!(browser.view()["entries"].as_array().unwrap().len(), 1);
     }
 
     #[test]
@@ -406,6 +422,24 @@ mod library_tests {
             browser.dispatch("down").unwrap();
         }
         assert_eq!(browser.view()["library"]["position"], 21);
+        assert_eq!(browser.current().unwrap().name(), "game-20.nes");
+        let mut saved = browser.current().unwrap();
+        saved.name = "本地标题".into();
+        let key = saved.key();
+        browser
+            .personal
+            .favorites
+            .insert(key.clone(), saved.clone());
+        assert_eq!(browser.game().unwrap().name(), saved.name);
+        assert_eq!(
+            browser.dispatch("confirm").unwrap().unwrap().name(),
+            saved.name
+        );
+        let mut fresh = saved.clone();
+        fresh.name = "Catalog Title".into();
+        assert_eq!(browser.personal.presented(fresh).name(), "Catalog Title");
+        saved.path = root.join("other.nes");
+        browser.personal.favorites.insert(key, saved);
         assert_eq!(browser.current().unwrap().name(), "game-20.nes");
         assert_eq!(
             browser.levels.last().unwrap().entries.len(),
@@ -599,6 +633,19 @@ impl Browser {
             self.list_rows = rows;
         }
     }
+    pub fn shelf_mode(&self) -> shelf::Presentation {
+        if self.launcher && self.kind() == LibraryPage::Favorites {
+            self.personal.shelf
+        } else {
+            shelf::Presentation::Grid
+        }
+    }
+
+    pub fn cycle_shelf(&mut self) -> Result<()> {
+        self.personal = library::Library::cycle_shelf(Path::new(arkos::PATHS.personal))?;
+        Ok(())
+    }
+
     pub fn shelf_layout(&mut self, grid: shelf::Grid) {
         if grid.valid() {
             self.shelf = grid;
@@ -668,6 +715,7 @@ impl Browser {
             .entries
             .get(self.levels.last()?.selected)
             .cloned()
+            .map(|row| self.personal.presented(row))
     }
     pub fn game(&self) -> Option<Entry> {
         self.current().filter(|e| {
@@ -978,7 +1026,7 @@ impl Browser {
         if let Some(index) = &self.index {
             for entry in &mut entries {
                 if let Some(current) = index.entry(&entry.path) {
-                    *entry = current.clone();
+                    *entry = self.personal.presented(current.clone());
                 }
             }
         }
@@ -1313,13 +1361,17 @@ impl Browser {
             .get(level_index)
             .is_some_and(|level| level.kind == LibraryPage::Directory);
         if favorites {
+            let rack = self.shelf_mode() == shelf::Presentation::Rack;
             let level = self
                 .levels
                 .get_mut(level_index)
                 .ok_or("Missing game browser level")?;
-            level.selected = self
-                .shelf
-                .navigate(level.selected, level.entries.len(), action);
+            level.selected = if rack {
+                shelf::rack_navigate(level.selected, level.entries.len(), action)
+            } else {
+                self.shelf
+                    .navigate(level.selected, level.entries.len(), action)
+            };
         }
         let delta = match action {
             _ if favorites => 0,
@@ -1429,7 +1481,7 @@ impl Browser {
             self.busy = true;
             self.canceled = false;
             self.status = "正在核对游戏...".into();
-            Ok(Some(selected))
+            Ok(Some(self.personal.presented(selected)))
         }
     }
 
@@ -1452,22 +1504,36 @@ impl Browser {
 
     pub fn view(&self) -> Value {
         let level = self.levels.last().expect("Browser always has its root");
-        let visible = if self.kind() == LibraryPage::Favorites {
-            self.shelf.capacity()
-        } else {
-            self.list_rows
+        let count = level.entries.len();
+        let (first, cursor, visible) = match self.shelf_mode() {
+            shelf::Presentation::Rack => shelf::rack_window(level.selected, count),
+            shelf::Presentation::Grid => {
+                let (first, visible) = if level.kind == LibraryPage::Favorites {
+                    (self.shelf.first(level.selected), self.shelf.capacity())
+                } else {
+                    (
+                        level
+                            .selected
+                            .saturating_sub(self.list_rows - 1)
+                            .min(count.saturating_sub(self.list_rows)),
+                        self.list_rows,
+                    )
+                };
+                (
+                    first,
+                    level.selected.saturating_sub(first),
+                    visible.min(count.saturating_sub(first)),
+                )
+            }
         };
-        let first = if self.kind() == LibraryPage::Favorites {
-            self.shelf.first(level.selected)
-        } else {
-            level
-                .selected
-                .saturating_sub(visible - 1)
-                .min(level.entries.len().saturating_sub(visible))
-        };
-        let entries: Vec<_> = level.entries.iter().skip(first).take(visible).map(|entry| {
+        let entries: Vec<_> = level.entries.iter().skip(first).chain(level.entries.iter()).take(visible).map(|entry| {
+            let counting = entry.directory && !matches!(entry.platform.as_str(), "recent" | "favorites")
+                && self.indexing && self.index.as_ref().is_none_or(|index| !index.counts.contains_key(&entry.path));
+            let count = (self.kind()==LibraryPage::Platforms && !counting).then(|| {
+                if entry.platform=="favorites" {self.personal.favorites.len()} else {entry.count}
+            });
             let detail = if entry.platform=="recent" {format!("{} 款游戏",entry.count)} else if entry.platform=="favorites" { format!("{} 款游戏",self.personal.favorites.len()) } else if entry.directory {
-                if self.indexing && self.index.as_ref().is_none_or(|index| !index.counts.contains_key(&entry.path)) {
+                if counting {
                     format!("{} · 正在统计", entry.core)
                 } else if entry.core.is_empty() {
                     format!("{} 款游戏",entry.count)
@@ -1477,12 +1543,15 @@ impl Browser {
             } else {
                 entry.core.clone()
             };
+            let key = entry.key();
+            let name = self.personal.display_name(entry,&key);
+            let favorite = self.personal.favorites.contains_key(&key);
             json!({
-                "key":if entry.platform=="favorites" {"favorites".into()} else {library::key(&entry.path)},
-                "favorite":self.personal.favorites.contains_key(&library::key(&entry.path)),
+                "key":if entry.platform=="favorites" {"favorites".into()} else {key},
+                "favorite":favorite,
                 "artwork":entry.image.as_ref().map(|path|path.to_string_lossy().into_owned()).unwrap_or_default(),
                 "available":!(self.kind()==LibraryPage::Search && (self.query_due.is_some() || self.search_running)) && (matches!(entry.platform.as_str(),"favorites"|"recent"|"library") || self.available(entry)),
-                "name":entry.name,"detail":detail,"icon":entry.platform,"directory":entry.directory
+                "name":name,"detail":detail,"icon":entry.platform,"directory":entry.directory,"game_count":count
             })
         }).collect();
         let status = if self.kind() == LibraryPage::Search
@@ -1505,13 +1574,20 @@ impl Browser {
             String::new()
         };
         let artwork_neighbors: Vec<_> =
-            [level.selected.checked_sub(1), level.selected.checked_add(1)]
-                .into_iter()
-                .flatten()
-                .filter_map(|i| level.entries.get(i))
-                .filter_map(|entry| entry.image.as_ref())
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect();
+            if self.shelf_mode() == shelf::Presentation::Rack && count > 1 {
+                [
+                    Some((level.selected + count - 1) % count),
+                    (count > 2).then_some((level.selected + 1) % count),
+                ]
+            } else {
+                [level.selected.checked_sub(1), level.selected.checked_add(1)]
+            }
+            .into_iter()
+            .flatten()
+            .filter_map(|i| level.entries.get(i))
+            .filter_map(|entry| entry.image.as_ref())
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
         let load = if self.busy
             || self.indexing && self.index.is_none()
             || self.kind() == LibraryPage::Search
@@ -1527,12 +1603,12 @@ impl Browser {
         };
         json!({
             "platforms":self.kind()==LibraryPage::Platforms,
-            "library":{"favorite_change":self.favorite_change,"kind":level.kind,"load":load,"query":self.query,"keyboard":self.keyboard && self.kind()==LibraryPage::Search,"key_selected":self.key_selected,"row_selected":level.selected.saturating_sub(first),"sort":self.personal.favorite_sort,"position":if level.entries.is_empty(){0}else{level.offset+level.selected+1},"total":level.total},
+            "library":{"shelf":self.shelf_mode(),"favorite_change":self.favorite_change,"kind":level.kind,"load":load,"query":self.query,"keyboard":self.keyboard && self.kind()==LibraryPage::Search,"key_selected":self.key_selected,"row_selected":cursor,"sort":self.personal.favorite_sort,"position":if level.entries.is_empty(){0}else{level.offset+level.selected+1},"total":level.total},
             "artwork":level.entries.get(level.selected).and_then(|entry|entry.image.as_ref()).map(|path|path.to_string_lossy().into_owned()).unwrap_or_default(),
             "artwork_neighbors":artwork_neighbors,
             "page":"games","title":match self.kind() {LibraryPage::Platforms=>"选择游戏平台",LibraryPage::Favorites=>"收藏夹",LibraryPage::Search=>"搜索游戏",LibraryPage::Directory=>"选择游戏"},
             "core":level.path.as_ref().map(|entry|entry.name.clone()).unwrap_or_else(||match self.kind() {LibraryPage::Favorites=>"喜欢的游戏，随时出发",LibraryPage::Search=>"查找本机游戏",_=>"本机游戏"}.into()),
-            "selected":if self.keyboard && self.kind()==LibraryPage::Search {100+self.key_selected} else {level.selected.saturating_sub(first)},"entries":entries,"rooms":[],"room_name":"",
+            "selected":if self.keyboard && self.kind()==LibraryPage::Search {100+self.key_selected} else {cursor},"entries":entries,"rooms":[],"room_name":"",
             "ready":false,"busy":self.busy,"refreshing":self.indexing,"status":status,"phase":"idle",
             "back_label":if self.busy {"取消"} else if self.levels.len()==1 {"返回"} else {"上级"}
         })

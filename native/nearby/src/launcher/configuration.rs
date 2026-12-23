@@ -30,7 +30,7 @@ pub(super) fn read_save_paths(entry: &Entry) -> Result<(crate::context::Context,
 fn read_document(entry: &Entry, options: bool) -> Result<(crate::context::Context, Snapshot)> {
     crate::configuration::recover()?;
     let cached = (!options)
-        .then(|| crate::saves::resume::Status::cached(entry.path())?.resolved_context())
+        .then(|| crate::saves::resume::SaveProfile::cached(entry.path())?.resolved_context())
         .flatten();
     let context = match cached {
         Some(context) => context,

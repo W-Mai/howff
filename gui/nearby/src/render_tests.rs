@@ -820,6 +820,8 @@ fn list_windows_follow_available_space_and_keep_native_title_size() {
             assert!((1..=howff_menu::LIST_WINDOW_ITEMS).contains(&count));
             if size == [480, 320] {
                 assert!(count < 4);
+            } else if size == [640, 480] && launcher {
+                assert_eq!(count, 5);
             }
             let entry = current.entries[0].clone();
             current.entries = (0..count)
@@ -859,7 +861,8 @@ fn list_windows_follow_available_space_and_keep_native_title_size() {
                 };
                 rows += 1;
                 assert!(
-                    bounds.y >= Fixed::ZERO && bounds.y + bounds.h <= i32::from(size[1]).into()
+                    bounds.y >= Fixed::ZERO
+                        && bounds.y + bounds.h <= Fixed::from_int(i32::from(size[1]))
                 );
                 let has_title = app.world.query::<Text>().iter().any(|(text_entity, text)| {
                     selection::contains(entity, text_entity, |node| {
@@ -870,7 +873,7 @@ fn list_windows_follow_available_space_and_keep_native_title_size() {
                         && app
                             .world
                             .get::<mirui::ui::Style>(text_entity)
-                            .is_some_and(|style| style.font_size == Some(24))
+                            .is_some_and(|style| style.font_size == mirui::ui::FontSize::Pixels(24))
                 });
                 assert!(has_title);
             }
@@ -879,6 +882,55 @@ fn list_windows_follow_available_space_and_keep_native_title_size() {
             paint_at(&mut app, &scene, 1600);
             assert_eq!(requests.borrow().len(), emitted);
         }
+    }
+}
+
+#[test]
+fn shelf_focus_damage_excludes_stationary_cards_before_the_scenery_moves() {
+    let mut app = app([640, 480]);
+    let mut home = view(Page::Games);
+    home.launcher.enabled = true;
+    home.library.kind = crate::model::LibraryKind::Favorites;
+    home.entries = (0..6)
+        .map(|i| GameRow {
+            key: format!("cart-{i}"),
+            name: format!("Game {i}"),
+            available: true,
+            ..Default::default()
+        })
+        .collect();
+    home.library.total = home.entries.len();
+    let page = |index: usize| {
+        let mut v = home.clone();
+        v.selected = index;
+        v.library.position = index + 1;
+        v.launcher.key = v.entries[index].key.clone();
+        v.launcher_shelf = Some(Box::new(v.clone()));
+        v
+    };
+    let mut scene = draw(&mut app, &page(0)).unwrap();
+    paint_at(&mut app, &scene, 800);
+    let shelf = scene.shelf.shelf();
+    let pan = shelf.pan();
+    update(&mut scene, &page(1)).unwrap();
+    paint_at(&mut app, &scene, 816);
+    assert_eq!(shelf.pan(), pan);
+    let plan = &app.world.resource::<LastDirtyRegions>().unwrap().0;
+    let area: i32 = plan
+        .rects
+        .iter()
+        .map(|rect| rect.w.to_int() * rect.h.to_int())
+        .sum();
+    let card = shelf.plan();
+    assert!(
+        area > 0 && area < card.card_width * card.card_height * 3,
+        "{:?}",
+        plan.rects
+    );
+    assert_full_frame_matches(&mut app, "shelf focus departure");
+    for t in [896, 1024, 1200, 1440] {
+        paint_at(&mut app, &scene, t);
+        assert_full_frame_matches(&mut app, "shelf focus motion");
     }
 }
 
@@ -1118,12 +1170,12 @@ fn page_marker_entities_follow_the_active_page_without_remounting() {
     assert!(
         widths
             .iter()
-            .all(|width| *width > 6.into() && *width < 22.into())
+            .all(|width| *width > Fixed::from_int(6) && *width < Fixed::from_int(22))
     );
     paint_at(&mut app, &scene, 1400);
     assert_eq!(markers(&app), initial);
-    assert_eq!(width(&app, initial[0].1), 6.into());
-    assert_eq!(width(&app, initial[1].1), 22.into());
+    assert_eq!(width(&app, initial[0].1), Fixed::from_int(6));
+    assert_eq!(width(&app, initial[1].1), Fixed::from_int(22));
 }
 
 #[test]
@@ -1610,12 +1662,10 @@ fn selected_game_keeps_netplay_shortcut_on_browser_snapshots() {
             let mut scene = draw(&mut app, &home).unwrap();
             let badge_count = |app: &TestApp| {
                 app.world
-                    .query::<Text>()
+                    .query::<super::widgets::HoldBadge>()
                     .iter()
-                    .filter(|(entity, text)| {
-                        if text.resolve(None) != "长按 X 联机"
-                            || !visible_in_tree(&app.world, *entity)
-                        {
+                    .filter(|(entity, _)| {
+                        if !visible_in_tree(&app.world, *entity) {
                             return false;
                         }
                         let rect = app.world.get::<ComputedRect>(*entity).unwrap().0;
@@ -1634,30 +1684,19 @@ fn selected_game_keeps_netplay_shortcut_on_browser_snapshots() {
             }
             assert_eq!(badge_count(&app), 1, "{size:?} {kind:?}: idle");
             if kind == LibraryKind::Favorites {
-                use mirui::ui::{LayoutGeometry, Outputs};
-                let outline = app
+                let node = app
                     .world
-                    .query::<selection::Outline>()
+                    .query::<selection::CartridgeOutline>()
                     .iter()
-                    .find_map(|(node, outline)| {
-                        (visible_in_tree(&app.world, node)
-                            && app.world.get::<FollowBounds>(outline.frame).is_some())
-                        .then_some(*outline)
-                    })
+                    .find_map(|(node, _)| visible_in_tree(&app.world, node).then_some(node))
                     .unwrap();
-                let output = app.world.resource::<Outputs<LayoutGeometry>>().unwrap();
-                let panel = output.get(outline.panel).unwrap();
-                let bounds = output.get(outline.frame).unwrap();
-                let border =
-                    selection::outline_rect(bounds, panel, scene.shelf.motion().expansion())
-                        .unwrap();
-                let corner = Rect::bounding_quad(&panel.transform().apply_rect(border).unwrap());
+                let corner = app.world.get::<ComputedRect>(node).unwrap().0;
                 let badge = app
                     .world
-                    .query::<Text>()
+                    .query::<super::widgets::HoldBadge>()
                     .iter()
-                    .find_map(|(node, text)| {
-                        (text.resolve(None) == "长按 X 联机" && visible_in_tree(&app.world, node))
+                    .find_map(|(node, _)| {
+                        visible_in_tree(&app.world, node)
                             .then_some(app.world.get::<ComputedRect>(node))
                             .flatten()
                     })
@@ -1896,6 +1935,11 @@ fn adaptive_shelf_retains_grid_selection_and_models_through_library_expansion() 
             scene.shelf.shelf().plan(),
             plan,
             "Compression retains logical grid geometry"
+        );
+        assert_eq!(
+            app.world.get::<ComputedRect>(target).unwrap().0,
+            original,
+            "The compressed strip must not relayout the full-size cards"
         );
         assert_eq!(
             scene
@@ -2350,8 +2394,10 @@ fn settled_content_preserves_pixels_and_survives_viewport_motion() {
     assert_full_frame_matches(&mut app, "Compressed shelf snapshot and catalog");
     update(&mut scene, &home).unwrap();
     paint_at(&mut app, &scene, 3116);
-    assert!(!frozen.hidden() && frozen.token().is_none());
+    assert!(frozen.hidden() && !frozen.paused());
+    assert_eq!(frozen.token(), Some(token));
     paint_at(&mut app, &scene, 3800);
+    assert!(!frozen.hidden() && frozen.token().is_none());
     assert_eq!(scene.deck.expansion(), Fixed::ZERO);
     assert!(!app.world.has::<OffscreenRender>(shelf));
     assert!(!app.world.has::<mirui::ui::Hidden>(shelf_frame));
@@ -2408,7 +2454,8 @@ fn shelf_output_reuses_pixels_during_catalog_loading_and_refreshes_content() {
         assert!(model.hidden());
         assert_eq!(model.token(), Some(token));
     }
-    current.launcher_shelf.as_mut().unwrap().entries[0].name = "Changed title".into();
+    // Folded favorites show cover art or its platform fallback, without the title.
+    current.launcher_shelf.as_mut().unwrap().entries[0].icon = "gba".into();
     update(&mut scene, &current).unwrap();
     paint_at(&mut app, &scene, 1400);
     assert!(!model.hidden());
@@ -2937,8 +2984,10 @@ fn app_with_format(size: [u16; 2], format: ColorFormat) -> TestApp {
         format,
         (|_, _| {}) as fn(&[u8], PhysicalRect),
     );
-    let mut app = App::new(surface);
-    app.with_default_widgets().with_default_systems();
+    let mut app = App::builder(surface)
+        .with_config(crate::render::APP_CONFIG)
+        .build();
+    app.with_default_systems();
     install(&mut app).unwrap();
     TIME.with(|clock| clock.set(0));
     app.add_resource(mirui::ecs::MonoClock::new(now_ns));
@@ -3022,6 +3071,7 @@ fn view(page: Page) -> View {
             .collect(),
         entries: (0..4)
             .map(|i| GameRow {
+                game_count: None,
                 artwork: String::new(),
                 favorite: false,
                 key: format!("row-{i}"),
@@ -3227,9 +3277,14 @@ fn responsive_layout_keeps_focus_and_text_sections_inside_the_viewport() {
             assert!(footer.y + footer.h <= Fixed::from_int(i32::from(size[1])));
             for (entity, _) in app.world.query::<Text>().iter() {
                 let style = app.world.get::<mirui::ui::Style>(entity).unwrap();
-                let size = style.font_size.expect("Every label has a native font size");
+                let mirui::ui::FontSize::Pixels(size) = style.font_size else {
+                    panic!("Every label has a native font size")
+                };
                 assert!(matches!(size, style::BODY_SIZE | style::TITLE_SIZE));
-                assert_eq!(style.font_stack.iter().next(), Some(&style::font(size)));
+                assert_eq!(
+                    style.font_stack.as_ref().map(|stack| stack.primary()),
+                    Some(&style::font(size))
+                );
                 let mut node = entity;
                 let mut hidden = false;
                 loop {
@@ -3584,8 +3639,10 @@ fn unchanged_idle_frames_do_not_submit_pixels() {
     let surface = FramebufSurface::with_format(640, 480, ColorFormat::RGBA8888, move |_, area| {
         output.set(output.get() + u32::from(area.width()) * u32::from(area.height()))
     });
-    let mut app = App::new(surface);
-    app.with_default_widgets().with_default_systems();
+    let mut app = App::builder(surface)
+        .with_config(crate::render::APP_CONFIG)
+        .build();
+    app.with_default_systems();
     install(&mut app).unwrap();
     let view = view(Page::Choice);
     let mut scene = draw(&mut app, &view).unwrap();
@@ -3950,7 +4007,7 @@ fn palettes_define_all_roles_and_legible_action_text() {
             (ON_ACCENT, ACCENT),
             (HEADER_TEXT, BACKGROUND),
             (SHELL_TEXT, SHELL),
-            (SHELL_TEXT, CARTRIDGE_BODY),
+            (TICKET_TEXT, TICKET),
         ] {
             let a = luminance(theme.resolve(foreground));
             let b = luminance(theme.resolve(background));
@@ -4672,6 +4729,7 @@ fn launcher_overlays_share_one_background_snapshot_until_the_last_overlay_closes
         .world
         .find_by_id("launcher_background_snapshot_layer")
         .unwrap();
+    assert!(app.world.has::<mirui::ui::Hidden>(image_layer));
     let shell = app.world.get::<Parent>(image_layer).unwrap().0;
     let order = app.world.get::<Children>(shell).unwrap().0.clone();
     let modal = app
@@ -4696,6 +4754,7 @@ fn launcher_overlays_share_one_background_snapshot_until_the_last_overlay_closes
     assert_eq!(modal.phase(), modal::Phase::Suspended);
     assert!(modal.hidden() && modal.paused());
     assert!(app.world.has::<mirui::ui::Hidden>(background));
+    assert!(!app.world.has::<mirui::ui::Hidden>(image_layer));
     let token = modal.token().unwrap();
     let counts = scene.shelf.animation_counts();
     for now in [1048, 1064, 1080] {
@@ -4905,9 +4964,9 @@ fn compressed_shelf_snapshot_preserves_pixels_and_reopens_current_contents() {
 
         update(&mut scene, &home).unwrap();
         super::paint_at(&mut app, 3364).unwrap();
-        assert!(!model.hidden() && !model.paused());
-        assert!(model.token().is_none());
-        assert!(!app.world.has::<mirui::ui::Hidden>(source));
+        assert!(model.hidden() && !model.paused());
+        assert!(model.token().is_some());
+        assert!(app.world.has::<mirui::ui::Hidden>(source));
         update(&mut scene, &library).unwrap();
         super::paint_at(&mut app, 3380).unwrap();
         update(&mut scene, &home).unwrap();
@@ -4998,7 +5057,7 @@ fn action_motion_damage_uses_only_the_panel_and_stops_when_settled() {
         .unwrap()
         .0;
     let region = app.world.get::<ComputedRect>(panel).unwrap().0;
-    assert!(region.w < 640.into() && region.h < 480.into());
+    assert!(region.w < Fixed::from_int(640) && region.h < Fixed::from_int(480));
     let mut damage = actions_damage::ActionsDamage::default();
     assert_eq!(damage.region(&app.world), Some(region));
     assert_eq!(damage.region(&app.world), None);
@@ -5347,6 +5406,21 @@ fn save_manager_keeps_the_current_actor_and_actions_within_each_viewport() {
                 let start = 1200 + step as u64 * 1000;
                 for at in [start, start + 16, start + 360] {
                     paint_at(&mut app, &scene, at);
+                    if step > 0 {
+                        assert_eq!(launcher.popup().arrival(), Fixed::ONE, "{size:?} {step}");
+                    }
+                }
+                if saves.dialog_page() == SavePage::Browse && !saves.busy() {
+                    // The room ticket and photo zero must never compete for the same actor.
+                    let targets = app
+                        .world
+                        .query::<deck::ActionAnchor>()
+                        .iter()
+                        .filter(|(_, a)| {
+                            a.1 == deck::ActionLayout::SavesList && a.0 == saves.selected()
+                        })
+                        .count();
+                    assert_eq!(targets, 1, "{size:?} {step}");
                 }
                 if saves.tab() != howff_menu::saves::Tab::Session {
                     let layout = match saves.dialog_page() {
@@ -6344,6 +6418,51 @@ fn save_list_slots_include_inter_row_spacing_and_shadow_in_the_viewport_budget()
 }
 
 #[test]
+fn short_session_ticket_fits_without_scrolling() {
+    use crate::model::Action;
+    use howff_menu::details::Fact;
+    for size in [[480, 320], [640, 480]] {
+        let mut app = app(size);
+        let mut current = view(Page::Games);
+        current.launcher.enabled = true;
+        current.launcher.overlay = "存档".into();
+        current.launcher.overlay_kind = "saves".into();
+        let mut saves = crate::launcher::saves::tests::fixture();
+        saves.document.as_mut().unwrap().session = vec![
+            Fact::new("联机会话", "未在房间中"),
+            Fact::new("联机存档", "暂无可继续的房间"),
+        ];
+        current.launcher.saves = Some(saves);
+        let scene = draw(&mut app, &current).unwrap();
+        paint_at(&mut app, &scene, 800);
+        scene.state.launcher().saves_input(Action::PageUp);
+        paint_at(&mut app, &scene, 1200);
+        paint_at(&mut app, &scene, 1500);
+        let (text, _) = app
+            .world
+            .query::<Text>()
+            .iter()
+            .find(|(e, t)| {
+                t.resolve(None) == "暂无可继续的房间"
+                    && !mirui::ui::branch::is_effectively_hidden(&app.world, *e)
+            })
+            .unwrap();
+        let nodes = app
+            .world
+            .query::<mirui::input::event::scroll::ScrollBounds>();
+        let (_, bounds) = nodes
+            .iter()
+            .find(|(e, _)| {
+                selection::contains(*e, text, |n| {
+                    app.world.get::<mirui::ui::Parent>(n).map(|p| p.0)
+                })
+            })
+            .unwrap();
+        assert_eq!(bounds.max_y, Fixed::ZERO, "{size:?}");
+    }
+}
+
+#[test]
 fn save_reading_keeps_complete_paragraphs_and_uses_framework_scroll_bounds() {
     use crate::model::Action;
     use howff_menu::details::Fact;
@@ -6492,8 +6611,8 @@ fn retained_reading_scroll_updates_pixels_without_a_geometry_subscriber() {
     update(&mut scene, &target).unwrap();
     paint_at(&mut app, &scene, 1000);
     let launcher = scene.state.launcher();
-    launcher.saves_input(Action::Right);
-    launcher.saves_input(Action::Right);
+    launcher.saves_input(Action::PageDown);
+    launcher.saves_input(Action::PageDown);
     paint_at(&mut app, &scene, 1800);
     let before = app
         .backend
@@ -7511,6 +7630,7 @@ fn unselected_favorite_clips_natural_text_and_folds_it_into_the_shell() {
     home.library.position = 1;
     home.library.total = home.entries.len();
     home.entries[0].name = "坦克".into();
+    app.with_widget(reading_geometry_probe::view());
     let short = home.entries[0].name.clone();
     let long = "收藏游戏名称完整纪念特别版".repeat(3);
     home.entries[1].name = long.clone();
@@ -7542,9 +7662,24 @@ fn unselected_favorite_clips_natural_text_and_folds_it_into_the_shell() {
             > app.world.get::<ComputedRect>(clip).unwrap().0.w
     );
     assert!(app.world.has::<super::reading::FoldTitle>(node));
-    let slot = app.world.get::<ComputedRect>(clip).unwrap().0;
+    // Sample the painted edge of the recessed label, including the card transform.
+    app.world
+        .insert(clip, ReadingGeometryProbe { target: clip });
+    paint_at(&mut app, &scene, 336);
+    let geometry = app
+        .world
+        .resource::<mirui::ui::Outputs<mirui::ui::LayoutGeometry>>()
+        .unwrap()
+        .get(clip)
+        .unwrap();
+    let slot = Rect::bounding_quad(
+        &geometry
+            .transform()
+            .apply_rect(geometry.border_rect())
+            .unwrap(),
+    );
     let rect = Rect::new(slot.x + slot.w - Fixed::from_int(48), slot.y, 48, slot.h);
-    let color = app.theme().resolve(super::style::CARTRIDGE_BODY);
+    let color = app.theme().resolve(super::style::TICKET);
     let mut peak = |first: i32, end: i32| {
         let fb = app.backend.framebuffer();
         let pixels = fb.read_pixels().unwrap();
@@ -7796,7 +7931,7 @@ fn focus_outline_keeps_all_four_edges_during_a_clipped_list_move() {
                 .find_map(|(_, outline)| {
                     app.world
                         .has::<FollowBounds>(outline.frame)
-                        .then_some(*outline)
+                        .then(|| outline.clone())
                 })
                 .unwrap();
             let geometry = app.world.resource::<Outputs<LayoutGeometry>>().unwrap();
@@ -8459,7 +8594,7 @@ fn select_lobby_cards_share_the_single_moving_focus_and_landing() {
                         .get::<selection::SelectionFrame>(outline.frame)
                         .is_some_and(|f| f.page.page == Page::Lobby)
             })
-            .map(|(node, outline)| (node, *outline))
+            .map(|(node, outline)| (node, outline.clone()))
             .unwrap();
         let original = app.world.get::<FollowBounds>(outline.frame).unwrap().target;
         assert_eq!(app.world.get::<FocusTarget>(original).unwrap().index(), 2);

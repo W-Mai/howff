@@ -162,6 +162,8 @@ impl Display {
                     };
                     let event = if value == json!({"event":"frame_ready"}) {
                         Some(Event::FrameReady)
+                    } else if value["event"] == "inserted" {
+                        Some(Event::Inserted)
                     } else if value["event"] == "shelf_layout" {
                         serde_json::from_value::<crate::catalog::shelf::Grid>(value["grid"].clone())
                             .ok()
@@ -443,6 +445,7 @@ for line in sys.stdin:
         assert!(display.receive().unwrap().is_none());
         assert!(matches!(next(&display), Event::Input(action, _) if action == "right"));
         for event in [
+            Event::Inserted,
             Event::Input("start".into(), monotonic()),
             Event::ShelfLayout(
                 crate::catalog::shelf::Grid {

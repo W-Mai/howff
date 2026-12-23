@@ -8,25 +8,30 @@
       "name": "超级马里奥1",
       "detail": "NES / FC",
       "directory": false,
-      "icon": "nes"
+      "icon": "nes",
+      "key": "mario"
     },
     {
-      "name": "魂斗罗1",
+      "name": "魂斗罗",
       "detail": "NES / FC",
       "directory": false,
-      "icon": "nes"
+      "icon": "nes",
+      "key": "contra",
+      "favorite": true
     },
     {
       "name": "1943",
       "detail": "NES / FC",
       "directory": false,
-      "icon": "nes"
+      "icon": "nes",
+      "key": "1943"
     },
     {
       "name": "俄罗斯方块",
       "detail": "NES / FC",
       "directory": false,
-      "icon": "nes"
+      "icon": "nes",
+      "key": "tetris"
     }
   ],
   "rooms": [],
@@ -40,5 +45,69 @@
     "kind": "directory",
     "total": 4,
     "position": 2
+  },
+  "launcher": {
+    "enabled": true,
+    "tab": 1,
+    "key": "contra",
+    "netplay": true
+  },
+  "launcher_shelf": {
+    "page": "games",
+    "title": "个人收藏",
+    "core": "本机游戏",
+    "selected": 4,
+    "entries": [
+      {
+        "key": "contra",
+        "name": "魂斗罗",
+        "icon": "nes",
+        "detail": "",
+        "favorite": true,
+        "directory": false
+      },
+      {
+        "key": "bomberman",
+        "name": "超级炸弹人 5",
+        "icon": "snes",
+        "detail": "",
+        "favorite": true,
+        "directory": false
+      },
+      {
+        "key": "tetris",
+        "name": "俄罗斯方块",
+        "icon": "gb",
+        "detail": "",
+        "favorite": true,
+        "directory": false
+      },
+      {
+        "key": "fire-emblem",
+        "name": "火焰纹章",
+        "icon": "gba",
+        "detail": "",
+        "favorite": true,
+        "directory": false
+      },
+      {
+        "key": "nearby:library",
+        "name": "游戏库",
+        "icon": "library",
+        "detail": "",
+        "favorite": false,
+        "directory": true
+      }
+    ],
+    "rooms": [],
+    "room_name": "",
+    "ready": false,
+    "busy": false,
+    "status": "",
+    "library": {
+      "kind": "favorites",
+      "position": 5,
+      "total": 5
+    }
   }
 }

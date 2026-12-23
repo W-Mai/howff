@@ -2,7 +2,6 @@ use howff_menu::brand::NAME as PRODUCT_NAME;
 use mirui::prelude::*;
 use mirui::types::Transform;
 use mirui::ui::widgets::TextAlign::Center;
-use mirui::ui::widgets::{Image, Text};
 
 pub const WIDTH: u16 = 1120;
 pub const HEIGHT: u16 = 780;
@@ -15,8 +14,8 @@ const INK: Color = Color::rgb(24, 22, 32);
 const PAPER: Color = Color::rgb(242, 237, 219);
 const GOLD: Color = Color::rgb(220, 164, 78);
 const QUIET: Color = Color::rgb(171, 161, 188);
-const TITLE: FontToken = FontToken::Custom("nearby_title");
-const SMALL: FontToken = FontToken::Custom("nearby_menu");
+const TITLE: FontToken = FontToken::custom("nearby_title");
+const SMALL: FontToken = FontToken::custom("nearby_menu");
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Pose {
@@ -210,6 +209,15 @@ fn handheld(state: model!(Promo), side: usize) -> Entity {
             square (71, 338, 34, 88, INK)
             square (44, 365, 88, 34, INK)
             square (79, 374, 18, 18, BUTTON_DETAIL)
+            View (
+                position: Position::Absolute,
+                left: 82,
+                top: 399,
+                width: 12,
+                height: 16,
+                bg_color: GOLD,
+                visible: ${ state.frame().buttons[side].0 == "DOWN" && state.frame().buttons[side].1 > 0.1 }
+            )
             walk [
                 ("X", 300, 334, Color::rgb(109, 184, 199)),
                 ("Y", 266, 368, Color::rgb(176, 204, 108)),
@@ -420,10 +428,10 @@ pub fn stage(state: model!(Promo)) -> Entity {
                     transform: ${ state.frame().spark(i) }
                 )
             }
-            walk 0..7 with i {
+            walk 0..8 with i {
                 View (
                     position: Position::Absolute,
-                    left: 468 + i * 28,
+                    left: 452 + i * 28,
                     top: 728,
                     width: 20,
                     height: 4,

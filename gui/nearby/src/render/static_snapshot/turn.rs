@@ -129,7 +129,7 @@ pub(super) fn before_tick<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>
         return;
     }
     let stamp = state_stamp(&source);
-    let key = (entity, app.theme().id(), stamp.clone());
+    let key = (entity, app.theme().id().clone(), stamp.clone());
     if capture.attempted.as_ref() == Some(&key) {
         return;
     }

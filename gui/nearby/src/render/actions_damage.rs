@@ -42,6 +42,11 @@ impl ActionsDamage {
             return self.last.take().map(|last| last.rect);
         }
         let launcher = runtime.state.launcher();
+        // Album photos move independently. Their transform damage already
+        // includes both old and new bounds. There is no grid hop to repaint.
+        if launcher.saves().active() {
+            return self.last.take().map(|last| last.rect);
+        }
         let age = launcher.selection_age();
         let levels = launcher.level_positions();
         let levels_changed = self.last.as_ref().is_some_and(|last| last.levels != levels);

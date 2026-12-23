@@ -1,9 +1,10 @@
+use super::rack::shelf as record_shelf;
 use mirui::prelude::*;
-use mirui::ui::widgets::{Image, TextAlign::Start};
+use mirui::ui::widgets::TextAlign::Start;
 
 use super::keyboard::keycap as keyboard_keycap;
 use super::{
-    artwork::cover,
+    artwork::{cover, photograph},
     cartridge::{
         CartridgeFace, Label as CartridgeLabel, Seat, SlotLayout, front as cartridge_front,
     },
@@ -26,18 +27,35 @@ const KEYS: [&str; 40] = [
 
 const CARTRIDGE_EDGE: i32 = 2;
 const CARTRIDGE_RAIL: i32 = 3;
-const CARTRIDGE_CAP: i32 = 8;
-const CARTRIDGE_GRIP_HEIGHT: i32 = 23;
+const CARTRIDGE_CAP: i32 = 12;
+const SIDE: i32 = CARTRIDGE_RAIL * 2;
+const FOOT: i32 = 2;
+
+pub(super) fn window_insets() -> Padding {
+    Padding {
+        left: (SIDE + CARTRIDGE_EDGE).into(),
+        right: (SIDE + CARTRIDGE_EDGE).into(),
+        top: (CARTRIDGE_CAP + CARTRIDGE_EDGE).into(),
+        bottom: (FOOT + CARTRIDGE_EDGE).into(),
+    }
+}
+
+pub(super) fn artwork_window(rect: Rect) -> Rect {
+    let x = Fixed::from_int(SIDE + CARTRIDGE_EDGE);
+    let y = Fixed::from_int(CARTRIDGE_CAP + CARTRIDGE_EDGE);
+    let bottom = Fixed::from_int(FOOT + CARTRIDGE_EDGE);
+    Rect::new(rect.x + x, rect.y + y, rect.w - x * 2, rect.h - y - bottom)
+}
 
 #[compose]
 pub(super) fn library(kind: LibraryKind, state: model!(DisplayState), metrics: Metrics) -> Entity {
     ui! {
         Column (grow: 1.0, min_height: 0, min_width: 0) {
             match kind {
-                LibraryKind :: Favorites => {
+                LibraryKind::Favorites => {
                     shelf (state, state.shelf(), metrics)
                 }
-                LibraryKind :: Search => {
+                LibraryKind::Search => {
                     search (state, metrics)
                 }
                 _ => {
@@ -59,7 +77,6 @@ fn shelf(
             grow: 1.0,
             min_height: 0,
             min_width: 0,
-            bg_color: BACKGROUND,
             clip_children: true,
             padding: Padding::all(super::shelf::INSET),
             row_gap: 4
@@ -69,20 +86,28 @@ fn shelf(
             if ${ state.populated_rows() == 0 } {
                 console (super::consoles::Platform::Favorites)
             } else {
-                View (
-                    grow: 1.0,
-                    min_width: 0,
-                    min_height: 0,
-                    container: true
-                ) {
-                    shelf_sheet (state, grid, metrics, false)
-                    departing_page_image (grid)
-                    walk ${ (!grid.departing().is_empty()).then_some(()) } with _departing {
-                        shelf_sheet (state, grid, metrics, true)
+                Column (grow: 1.0, min_height: 0) {
+                    walk ${ grid.rack().then_some(()) } with _rack {
+                        record_shelf (state, grid, metrics)
+                    }
+                    walk ${ (!grid.rack()).then_some(()) } with _grid {
+                        View (grow: 1.0, min_width: 0, min_height: 0, container: true) {
+                            shelf_sheet (state, grid, metrics, false)
+                            departing_page_image (grid)
+                            walk ${ (!grid.departing().is_empty()).then_some(()) } with _departing {
+                                shelf_sheet (state, grid, metrics, true)
+                            }
+                        }
                     }
                 }
             }
-            View (width: Dimension::percent(100), height: super::shelf::PAGE_MARK_HEIGHT, shrink: 0.0, container: true) [
+            View (
+                visible: ${ !grid.rack() },
+                width: Dimension::percent(100),
+                height: super::shelf::PAGE_MARK_HEIGHT,
+                shrink: 0.0,
+                container: true
+            ) [
                 super::shelf::PageMarkers,
             ] {
                 walk ${
@@ -126,7 +151,10 @@ fn shelf_sheet(
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            super::static_snapshot::turn::PageSource { state: state.clone(), departing },
+            super::static_snapshot::turn::PageSource {
+                state: state.clone(),
+                departing,
+            },
         ] {
             walk ${ 0..grid.plan().grid.rows } with line {
                 Row (
@@ -156,11 +184,16 @@ fn departing_page_image(grid: model!(super::shelf::Shelf)) -> Entity {
     let picture = grid.departure_image();
     ui! {
         View (
-            position: Position::Absolute, top: 0, left: 0,
-            width: Dimension::percent(100), height: Dimension::percent(100),
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
             visible: ${ grid.departure_image().hidden() },
             transform: ${ mirui::types::Transform::translate(grid.offsets().1, Fixed::ZERO) }
-        ) [mirui::ui::IgnoreHitTest] {
+        ) [
+            mirui::ui::IgnoreHitTest,
+        ] {
             static_cartridge_image (picture)
         }
     }
@@ -170,8 +203,11 @@ fn departing_page_image(grid: model!(super::shelf::Shelf)) -> Entity {
 fn page_marker(grid: model!(super::shelf::Shelf), page: usize) -> Entity {
     ui! {
         View (
-            position: Position::Absolute, left: Dimension::percent(50), top: 0,
-            width: super::shelf::SHORT_MARK, height: Dimension::percent(100),
+            position: Position::Absolute,
+            left: Dimension::percent(50),
+            top: 0,
+            width: super::shelf::SHORT_MARK,
+            height: Dimension::percent(100),
             transform: ${ grid.marker_transform(page) },
             bg_color: ${ if grid.pages().2 == page { ACCENT } else { DIVIDER } }
         )
@@ -179,7 +215,7 @@ fn page_marker(grid: model!(super::shelf::Shelf), page: usize) -> Entity {
 }
 
 #[compose]
-fn cartridge(
+pub(super) fn cartridge(
     state: model!(DisplayState),
     row: model!(Row),
     member: mirui::core::model::ModelItemId,
@@ -187,6 +223,7 @@ fn cartridge(
     metrics: Metrics,
     departing: bool,
 ) -> Entity {
+    let follows_face = !departing && !grid.rack();
     let geometry = grid.clone();
     let frame = grid.clone();
     let stroke = metrics.focus_border();
@@ -196,17 +233,14 @@ fn cartridge(
         super::material::CardOrigin::Shelf(row.clone())
     };
     let position = grid.clone();
-    let shell_grid = grid.clone();
-    let face_grid = grid.clone();
     let shell_row = row.clone();
     let face_row = row.clone();
-    let label = CartridgeLabel::new(row.clone(), state.clone(), grid.clone(), departing);
+    let label = CartridgeLabel::new(row.clone(), state.clone(), departing);
     let placement =
         mirui::ui::Prop::new(move || SlotLayout::new(position.plan(), stroke).shell_rect());
     let seat = Seat {
         grid: grid.clone(),
         row: row.clone(),
-        departing,
         stroke,
     };
     let face = if departing {
@@ -223,16 +257,20 @@ fn cartridge(
             min_width: 0,
             min_height: 0,
             container: true,
-            visible: ${ visible_index.index() < if departing { visible_grid.departing_count() } else { state.populated_rows() } },
-            bg_color: CARTRIDGE_TRAY
+            visible: ${
+                visible_index.index()
+                    < if departing { visible_grid.departing_count() } else { state.populated_rows() }
+            }
         ) [
             origin,
             seat,
         ] {
-            if !departing {
+            if follows_face {
                 View (
                     position: Position::Absolute,
-                    top: 0, left: 0, width: Dimension::percent(100),
+                    top: 0,
+                    left: 0,
+                    width: Dimension::percent(100),
                     height: ${ SlotLayout::new(frame.plan(), stroke).frame_height }
                 ) [
                     FocusTarget::row(row.clone()),
@@ -241,8 +279,8 @@ fn cartridge(
             }
             cartridge_front (
                 Some(placement),
-                ${ shell_grid.pose(shell_row.index(), departing).shell(metrics.tiny) },
-                ${ face_grid.pose(face_row.index(), departing) },
+                ${ shell_row.pose().shell(metrics.tiny) },
+                ${ face_row.pose() },
                 row.cover_bounds(),
                 ${ row.platform() },
                 face,
@@ -420,31 +458,50 @@ pub(super) fn cartridge_content(
     state: model!(DisplayState),
     row: model!(Row),
     member: mirui::core::model::ModelItemId,
+    shell: super::cartridge::Shell,
 ) -> Entity {
     let picture = row.static_picture();
     let image = picture.clone();
     let dimensions = picture.clone();
+    let launcher = res!(super::state::DisplayRuntime).with(|runtime| runtime.state.launcher());
+    let owner = launcher.clone();
+    let target = state.clone();
+    let slot = row.clone();
     ui! {
         Column (grow: 1.0, min_width: 0, min_height: 0, container: true) {
-            Column (
-                position: Position::Absolute,
-                left: 0,
-                top: 0,
-                width: Dimension::percent(100),
-                height: Dimension::percent(100),
-                min_width: 0,
-                min_height: 0,
-                visible: ${ !picture.hidden() }
-            ) [
-                super::static_snapshot::Source {
-                    row: row.clone(),
-                    state,
-                    member,
-                },
-            ] {
-                cartridge_source (row.cover_bounds(), ${ row.platform() })
+            if matches!(shell, super::cartridge::Shell::Rack) {
+                cartridge_source (row.cover_bounds(), ${ row.platform() }, shell)
+            } else {
+                Column (
+                    position: Position::Absolute,
+                    left: 0,
+                    top: 0,
+                    width: Dimension::percent(100),
+                    height: Dimension::percent(100),
+                    min_width: 0,
+                    min_height: 0,
+                    visible: ${ !picture.hidden() }
+                ) [
+                    super::static_snapshot::Source {
+                        row: row.clone(),
+                        state,
+                        member,
+                    },
+                ] {
+                    cartridge_source (row.cover_bounds(), ${ row.platform() }, shell)
+                }
+                static_cartridge_image (image)
             }
-            static_cartridge_image (image)
+            walk ${
+                (owner.tab() == 0)
+                    .then(|| owner.photograph())
+                    .filter(|source| {
+                        !source.is_empty() && target.selected() == Some(slot.index())
+                            && !slot.directory()
+                    })
+            } with token by token.clone() {
+                photograph (launcher.clone(), token, Some(shell))
+            }
         } on SizeChanged { dimensions.resize(event.new); }
     }
 }
@@ -456,7 +513,11 @@ pub(super) fn departing_cartridge_content(row: model!(Row)) -> Entity {
     ui! {
         Column (grow: 1.0, min_width: 0, min_height: 0, container: true) {
             Column (grow: 1.0, min_width: 0, min_height: 0, visible: ${ !picture.hidden() }) {
-                cartridge_source (row.cover_bounds(), ${ row.platform() })
+                cartridge_source (
+                    row.cover_bounds(),
+                    ${ row.platform() },
+                    super::cartridge::Shell::Grid
+                )
             }
             static_cartridge_image (image)
         }
@@ -489,85 +550,78 @@ fn static_cartridge_image(picture: model!(super::static_snapshot::Picture)) -> E
 pub(super) fn cartridge_source(
     bounds: model!(super::artwork::CoverBounds),
     platform: prop!(super::consoles::Platform),
+    shell: super::cartridge::Shell,
 ) -> Entity {
+    match shell {
+        super::cartridge::Shell::Rack => ui! {
+            cover (bounds, platform)
+        },
+        super::cartridge::Shell::Grid => ui! {
+            cartridge_frame (Some(bounds), platform)
+        },
+    }
+}
+
+#[compose]
+pub(super) fn cartridge_frame(
+    bounds: Option<super::artwork::CoverBoundsHandle>,
+    platform: prop!(super::consoles::Platform),
+) -> Entity {
+    let stamp = platform.clone();
+    let tab = platform.clone();
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: 0) {
+        Column (
+            grow: 1.0,
+            min_height: 0,
+            min_width: 0,
+            container: true,
+            padding: Padding {
+                left: SIDE.into(),
+                right: SIDE.into(),
+                top: CARTRIDGE_CAP.into(),
+                bottom: FOOT.into(),
+            }
+        ) [
+            super::pixel::Trim::Body,
+        ] {
+            walk ${ Some(tab.get().stripe()) } with stripe {
+                Image (
+                    position: Position::Absolute,
+                    left: 3,
+                    top: 2,
+                    width: 11,
+                    height: 8,
+                    src: path!(M 0 8 L 3 0 H 11 L 8 8 Z),
+                    viewbox: 11,
+                    color: stripe
+                )
+            }
+            Text (
+                position: Position::Absolute,
+                left: 16,
+                top: 0,
+                text: ${ stamp.get().stamp().to_owned() },
+                font: FONT,
+                font_size: BODY_SIZE,
+                text_color: TICKET_TEXT,
+                width: 30,
+                height: CARTRIDGE_CAP
+            )
             Column (
                 grow: 1.0,
                 min_height: 0,
                 min_width: 0,
-                bg_color: CARTRIDGE_BODY,
-                padding: Padding {
-                    left: CARTRIDGE_RAIL.into(),
-                    right: CARTRIDGE_RAIL.into(),
-                    ..Default::default()
-                },
-                border_width: CARTRIDGE_EDGE,
-                border_color: CARTRIDGE_RECESS
+                bg_color: CARTRIDGE_RECESS,
+                padding: Padding::all(CARTRIDGE_EDGE)
             ) {
-                Row (
-                    height: CARTRIDGE_CAP,
-                    shrink: 0.0,
-                    align: AlignItems::Center,
-                    column_gap: CARTRIDGE_RAIL
-                ) {
-                    cartridge_rivet ()
-                    Column (grow: 1.0, row_gap: 2) {
-                        View (height: 1, bg_color: CARTRIDGE_RIM)
-                        View (height: 1, bg_color: CARTRIDGE_RECESS)
+                match bounds {
+                    Some(image) => {
+                        cover (image, platform)
                     }
-                    cartridge_rivet ()
-                }
-                Row (grow: 1.0, min_height: 0, min_width: 0, column_gap: CARTRIDGE_RAIL * 2) {
-                    cartridge_grip ()
-                    Column (
-                        grow: 1.0,
-                        min_height: 0,
-                        min_width: 0,
-                        bg_color: CARTRIDGE_RECESS,
-                        padding: Padding::all(CARTRIDGE_EDGE)
-                    ) {
-                        cover (bounds, platform)
+                    None => {
                     }
-                    cartridge_grip ()
-                }
-                Column (height: CARTRIDGE_CAP, shrink: 0.0, justify: JustifyContent::Center) {
-                    View (height: 1, bg_color: CARTRIDGE_RIM)
-                    View (height: 1, bg_color: CARTRIDGE_RECESS)
                 }
             }
-        }
-    }
-}
-
-#[compose]
-fn cartridge_grip() -> Entity {
-    ui! {
-        Column (width: CARTRIDGE_RAIL, shrink: 0.0, justify: JustifyContent::Center) {
-            Image (
-                width: CARTRIDGE_GRIP_HEIGHT, height: CARTRIDGE_GRIP_HEIGHT,
-                viewbox: CARTRIDGE_GRIP_HEIGHT, shrink: 0.0, color: CARTRIDGE_TRIM,
-                src: path!(
-                    M 0 0 H 3 V 3 H 0 Z M 0 6 H 3 V 9 H 0 Z M 0 12 H 3 V 15 H 0 Z
-                    M 0 18 H 3 V 21 H 0 Z
-                )
-            )
-        }
-    }
-}
-
-#[compose]
-fn cartridge_rivet() -> Entity {
-    ui! {
-        Column (
-            width: 3,
-            height: 3,
-            shrink: 0.0,
-            bg_color: CARTRIDGE_RECESS,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center
-        ) {
-            View (width: 3, height: 1, bg_color: CARTRIDGE_RIM)
         }
     }
 }

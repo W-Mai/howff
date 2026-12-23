@@ -52,6 +52,7 @@ pub mod application {
         LIBRARY: Personal = "library.json";
         LAUNCHER: Personal = "launcher.json";
         SAVE_BACKUPS: Personal = "saves/backups";
+        SAVE_CHECKPOINTS: Personal = "saves/checkpoints";
         CATALOG_INDEX: Cache = "catalog-index.json";
         LAUNCHER_INDEX: Cache = "launcher-index.json";
         LOGS: Cache = "logs";
@@ -150,6 +151,11 @@ pub(crate) const ARTWORK_SOURCES: &[ArtworkSource] = &[
         "save-preview",
         ArtworkKind::SavePreview,
         application::SAVE_BACKUPS.as_str(),
+    ),
+    ArtworkSource::new(
+        "checkpoint-preview",
+        ArtworkKind::SavePreview,
+        application::SAVE_CHECKPOINTS.as_str(),
     ),
     ArtworkSource::new(
         "frontend-config-64",
@@ -290,6 +296,7 @@ application::PLATFORM_PLUGIN_TRUST_KEY	/opt/howff/plugins/arkos-platform/trust-k
 application::PLUGINS	/opt/howff/plugins
 application::PRIVATE_KEY	/opt/howff/identity.pk8
 application::SAVE_BACKUPS	/opt/howff/saves/backups
+application::SAVE_CHECKPOINTS	/opt/howff/saves/checkpoints
 application::SOUND	/opt/howff/ui-sound.json
 application::POWER	/opt/howff/ui-power.json
 application::SUPPLICANT	/opt/howff/assets/wpa_supplicant

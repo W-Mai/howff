@@ -20,7 +20,7 @@ cargo +1.97.0 fetch --locked --manifest-path gui/nearby/Cargo.toml --target aarc
 CC_aarch64_unknown_linux_musl=/path/to/clang AR_aarch64_unknown_linux_musl=/path/to/llvm-ar python3 scripts/build.py build
 ```
 
-输出为 `dist/howff` 和 `dist/SHA256SUMS`。所有 Cargo 编译目录位于 `/tmp/arkos-rust-build/public/`，直接 Cargo 命令使用 `/tmp/arkos-rust-build/public-cargo/`。GUI 固定 mirui 和 mirx 0.56.0，页面使用 `#[compose]`、`ui!` 与 Flex 布局，文字按可用空间换行或省略。构建记录和安装资产校验读取 Cargo.toml 与 Cargo.lock 中的实际版本。
+输出为 `dist/howff` 和 `dist/SHA256SUMS`。所有 Cargo 编译目录位于 `/tmp/arkos-rust-build/public/`，直接 Cargo 命令使用 `/tmp/arkos-rust-build/public-cargo/`。GUI 固定 mirui 和 mirx 0.63.0，页面使用 `#[compose]`、`ui!` 与 Flex 布局，文字按可用空间换行或省略。构建记录和安装资产校验读取 Cargo.toml 与 Cargo.lock 中的实际版本。
 
 GUI 通过 `scripts/build_howff_gui.py` 构建和检查，直接使用 Cargo.lock 锁定的 registry 包。构建记录包含 mirui、mirui-macros、mirx 的 crate 校验和、应用源码摘要和实际锁文件摘要。页面由 PageView 挂载和释放，焦点框通过 FollowBounds 与共享动画调度跟随目标。灰度位图字体的采样外缘使用 PaintInflate 计入重绘覆盖。源码、Clippy、测试和 ARM64 构建使用同一份未修改的框架包。
 
@@ -66,13 +66,13 @@ CC_aarch64_unknown_linux_musl=/path/to/clang AR_aarch64_unknown_linux_musl=/path
 python3 scripts/build_howff_gui.py snapshot --view docs/screenshots/views/room-choice.json --output /tmp/arkos-room-choice.png
 ```
 
-截图使用相同的场景和字体渲染代码，输入仅包含显示状态。`docs/screenshots/views/` 保存 README 截图所用的示例状态。
+`docs/screenshots/views/` 中的 JSON 可单独渲染页面。README 的游戏库截图使用 `game-picker.json` 保留顶部收藏缩略图。收藏和联机截图取自动画导出目录中的 `panel-侧别-帧号.png`，侧别 0 为房主，1 为加入者。
 
 ## 双机演示动画
 
-`dual_demo` 使用 mirui 渲染掌机外壳、镜头变换和两个独立的菜单场景。演示从收藏首页开始，依次展示创建房间、搜索加入、房主确认、双机就绪、仅组网和主题切换。菜单页面使用应用的布局和动效。
+`dual_demo` 使用 mirui 渲染掌机外壳、镜头变换和两个独立的菜单场景。演示从收藏首页开始，依次展示长按 X 建房、Select 搜索加入、房主确认和双机就绪，返回首页后再从 Select 进入仅组网。菜单页面使用应用的布局和动效。
 
-安装 FFmpeg 和 libwebp 的 img2webp 工具后，执行以下命令生成 840×585、25 fps、20 秒循环 WebP：
+安装 FFmpeg 和 libwebp 的 img2webp 工具后，执行以下命令生成 840×585、25 fps、26 秒循环 WebP：
 
 ```sh
 python3 gui/nearby/examples/dual_demo/export.py --output /tmp/nearby-dual-demo.webp
@@ -80,7 +80,7 @@ python3 gui/nearby/examples/dual_demo/export.py --output /tmp/nearby-dual-demo.w
 
 Cargo 产物沿用 GUI 的外部缓存目录，1120×780 PNG 帧默认保存到 `/tmp/howff-demo-frames`。`--frames` 指定帧目录，`--width` 设置成品宽度，`--quality` 设置编码质量，默认 75；`--lossless` 使用无损编码，`--reuse-frames` 复用已有帧进行编码。`gui/nearby/examples/dual_demo/story.rs` 定义分镜与镜头，`scene.rs` 定义宣传画面，`gui/nearby/src/dual_demo.rs` 负责逐帧渲染和导出。
 
-生成适合分享的 H.264 MP4，默认保留 1120×780 分辨率、25 fps 和完整 20 秒内容：
+生成适合分享的 H.264 MP4，默认保留 1120×780 分辨率、25 fps 和完整 26 秒内容：
 
 ```sh
 python3 gui/nearby/examples/dual_demo/export.py --output /tmp/nearby-dual-demo.mp4 --reuse-frames
@@ -94,7 +94,7 @@ python3 gui/nearby/examples/dual_demo/export.py --output /tmp/nearby-dual-demo.m
 python3 gui/nearby/examples/dual_demo/svg.py --output /tmp/nearby-dual-demo.svg
 ```
 
-导出器通过 mirui SceneRenderer 捕获两个菜单与宣传场景，保存绘制顺序和裁剪，将像素字形转为共享路径，并生成 CSS 动画时间轴。相邻且互不重叠的静态矩形合并为路径，裁剪范围完全覆盖的矩形省去裁剪层，暂未出现的图形按时间轴退出绘制。中间场景和 PNG 帧默认写入 `/tmp/howff-svg`；`--frames` 指定目录，`--reuse-scenes` 复用其中的 `scenes.json`。SVG 的播放开销取决于浏览器对矢量节点和动画的处理能力。
+导出器用 Mirui 渲染两台掌机的收藏首页、联机面板和连接过程。SVG 内嵌屏幕的 PNG 关键帧，机身、按键和标题使用 SceneRenderer 输出的矢量图形。运镜按每秒 25 帧采样，屏幕在操作和状态变化时更新。中间文件默认写入 `/tmp/howff-svg`，指定 `--frames` 可修改目录。`--reuse-scenes` 复用该目录中的 `scenes.json` 和屏幕 PNG。
 
 ## 核心查询器
 

@@ -42,6 +42,8 @@ const SAVE_CONTEXT: &str = "ingame-save.json";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SaveContext {
+    game: PathBuf,
+    frontend: String,
     identity: crate::saves::Identity,
     paths: crate::configuration::ResolvedSavePaths,
     title: String,
@@ -56,6 +58,8 @@ pub(crate) fn prepare_saves(context: &crate::context::Context, directory: &Path)
     crate::system::private_write(
         &directory.join(SAVE_CONTEXT),
         &serde_json::to_vec(&SaveContext {
+            game: context.game_path.clone(),
+            frontend: context.frontend_sha256.clone(),
             identity: crate::saves::Identity::from_context(context),
             paths: snapshot.saves,
             title: context.title.clone(),
@@ -63,14 +67,10 @@ pub(crate) fn prepare_saves(context: &crate::context::Context, directory: &Path)
     )
 }
 
-pub fn guard_save(launch: &str, loading: bool, slot: i32) -> Result<()> {
+fn save_context(launch: &str) -> Result<SaveContext> {
     require(
         unsafe { libc::geteuid() } == 0,
         "In-game save protection requires the system account",
-    )?;
-    require(
-        ((if loading { -1 } else { 0 })..=999).contains(&slot),
-        "Invalid in-game save slot",
     )?;
     let directory = crate::launch::path(launch)?;
     let root = directory.symlink_metadata()?;
@@ -86,14 +86,75 @@ pub fn guard_save(launch: &str, loading: bool, slot: i32) -> Result<()> {
             && config.len() <= 64 * 1024,
         "In-game save context ownership differs",
     )?;
-    let context: SaveContext = crate::system::read(&path)?;
+    crate::system::read(&path)
+}
+
+pub fn manual_slots(launch: &str) -> Result<Vec<i32>> {
+    Ok(save_context(launch)?
+        .paths
+        .state_files()?
+        .into_iter()
+        .filter_map(|(slot, _)| (slot >= 0).then_some(slot))
+        .collect())
+}
+
+pub fn preview_slot(launch: &str, slot: i32) -> Result<Option<howff_menu::saves::Photograph>> {
+    require((-3..=999).contains(&slot), "Invalid in-game save slot")?;
+    let context = save_context(launch)?;
+    if slot < -1 {
+        return Ok(
+            crate::saves::checkpoint::in_game(&crate::launch::path(launch)?, slot)?
+                .and_then(|p| p.picture()),
+        );
+    }
+    Ok(crate::saves::slot_photo(&context.paths.slot_path(slot)))
+}
+
+pub fn commit_save(launch: &str, slot: i32) -> Result<()> {
+    require((0..=999).contains(&slot), "Invalid in-game save slot")?;
+    let context = save_context(launch)?;
+    crate::saves::resume::Receipt::acknowledge(
+        &crate::launch::path(launch)?,
+        &context.paths.slot_path(slot),
+    )
+}
+
+pub fn guard_save(launch: &str, loading: bool, slot: i32) -> Result<i32> {
+    require(
+        ((if loading { -3 } else { 0 })..=999).contains(&slot),
+        "Invalid in-game save slot",
+    )?;
+    let context = save_context(launch)?;
+    let dir = crate::launch::path(launch)?;
+    let frontend_slot = if slot < -1 {
+        crate::saves::checkpoint::in_game(&dir, slot)?
+            .ok_or("没有可载入的定时存档")?
+            .frontend_slot()
+    } else {
+        slot
+    };
+    let pending = if !loading {
+        Some(crate::saves::resume::Receipt::pending(
+            context.game.clone(),
+            context.frontend.clone(),
+            context.identity.clone(),
+            context.paths.slot_path(slot),
+        )?)
+    } else {
+        None
+    };
     let store = crate::saves::Store::new(
         Path::new(crate::saves::ROOT),
         context.identity,
         context.paths,
         context.title,
-    )?;
-    store.guard_in_game(slot, loading)
+    )?
+    .with_origin(context.game, context.frontend);
+    store.guard_in_game(slot, loading)?;
+    if let Some(pending) = pending {
+        crate::system::write(&dir.join("slot-pending.json"), &pending)?;
+    }
+    Ok(frontend_slot)
 }
 
 struct OwnedDirectory(PathBuf);
@@ -213,6 +274,7 @@ pub fn run(frontend: &Path, paired: bool, args: &[String]) -> Result<i32> {
         .env("HOWFF_GAME_CONTROL_FD", game.as_raw_fd().to_string())
         .env("HOWFF_GAME_PAIRED", mode)
         .env("HOWFF_GAME_POWER", "1");
+    crate::saves::checkpoint::configure(&mut game_process, paired)?;
     inherit(&mut game_process, &game);
     let mut game_process = OwnedChild(game_process.spawn()?);
     drop(game);
@@ -225,5 +287,11 @@ pub fn run(frontend: &Path, paired: bool, args: &[String]) -> Result<i32> {
 
 fn fallback(frontend: &Path, paired: bool, args: &[String]) -> Result<i32> {
     require(!paired, "The agreed game frontend is unavailable")?;
+    if let Ok(id) = std::env::var("HOWFF_GAME_LAUNCH_ID") {
+        require(
+            !crate::saves::checkpoint::restoring(&crate::launch::path(&id)?),
+            "当前前端无法载入定时存档",
+        )?;
+    }
     Err(Command::new(frontend).args(args).exec().into())
 }

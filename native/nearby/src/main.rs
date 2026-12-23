@@ -92,10 +92,28 @@ fn run(args: &[String]) -> Result<i32> {
             howff::launch::finish_run(&args[1], args[2] == "0")?;
             Ok(0)
         }
+        Some("list-game-slots") if args.len() == 2 => {
+            println!(
+                "{}",
+                serde_json::to_string(&howff::game_overlay::manual_slots(&args[1])?)?
+            );
+            Ok(0)
+        }
+        Some("preview-game-slot") if args.len() == 3 => {
+            let photo = howff::game_overlay::preview_slot(&args[1], args[2].parse()?)?;
+            println!("{}", serde_json::to_string(&photo)?);
+            Ok(0)
+        }
+        Some("guard-game-save") if args.len() == 4 && args[2] == "commit" => {
+            howff::game_overlay::commit_save(&args[1], args[3].parse()?)?;
+            Ok(0)
+        }
         Some("guard-game-save")
             if args.len() == 4 && matches!(args[2].as_str(), "save" | "load") =>
         {
-            howff::game_overlay::guard_save(&args[1], args[2] == "load", args[3].parse()?)?;
+            let slot =
+                howff::game_overlay::guard_save(&args[1], args[2] == "load", args[3].parse()?)?;
+            println!("{slot}");
             Ok(0)
         }
         Some("run-game-overlay")

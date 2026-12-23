@@ -3,9 +3,20 @@ use super::{
     style::{FOCUS_OUTSET_X_PERCENT, FOCUS_OUTSET_Y_PERCENT},
 };
 use crate::model::{Page, Phase, View};
-use mirui::anim::{Tween, TweenConfig, ease};
+use mirui::anim::{Spring, Tween, TweenConfig, ease};
 use mirui::prelude::*;
 use mirui::types::Transform;
+
+const SPRING_STEP_MS: u16 = 16;
+
+pub(crate) fn advance_spring(spring: &mut Spring, mut delta: u16) {
+    // A late frame still consumes its elapsed time through the same small steps.
+    while delta > 0 && !spring.is_settled() {
+        let step = delta.min(SPRING_STEP_MS);
+        spring.tick(step);
+        delta -= step;
+    }
+}
 
 pub(super) fn smoothstep(progress: Fixed) -> Fixed {
     let t = progress.clamp(Fixed::ZERO, Fixed::ONE);
@@ -19,6 +30,12 @@ pub(super) fn tween_at(mut tween: Tween, elapsed: u64) -> Fixed {
 
 pub(crate) mod timing {
     use super::*;
+
+    // Explicit spring states retain their velocity when retargeted.
+    pub const SNAPPY: mirui::anim::SpringConfig = mirui::anim::SNAPPY.as_spring().unwrap();
+    pub const SMOOTH: mirui::anim::SpringConfig = mirui::anim::SMOOTH.as_spring().unwrap();
+    pub const INTERACTIVE: mirui::anim::SpringConfig =
+        mirui::anim::INTERACTIVE.as_spring().unwrap();
 
     pub const TRAVEL: TweenConfig = TweenConfig::new(240, &ease::OUT_CUBIC);
     pub const SETTLED_MS: u16 = 800;

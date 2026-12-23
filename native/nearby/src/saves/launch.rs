@@ -8,6 +8,7 @@ pub const BASE: &str = arkos::transient::SAVE_LAUNCH.as_str();
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Intent {
+    Checkpoint { key: String },
     Configured,
     State { slot: i32, revision: String },
     Sram,
@@ -92,7 +93,10 @@ pub(crate) fn selected_arcade(
     let choices = crate::core_choice::arcade_order(&initial.game_path);
     if choices.is_empty()
         || initial.frontend != "retroarch"
-        || !matches!(ticket.intent, Intent::State { .. } | Intent::Sram)
+        || !matches!(
+            ticket.intent,
+            Intent::State { .. } | Intent::Checkpoint { .. } | Intent::Sram
+        )
     {
         return Ok(None);
     }
@@ -162,12 +166,36 @@ pub fn apply(
         return super::resume::prepare(context, settings, directory);
     }
     if matches!(ticket.intent, Intent::State { slot: -1, .. })
-        && super::resume::prepare_slot(context, settings, directory, &snapshot, true)?
+        && super::resume::prepare_slot(
+            context,
+            settings,
+            directory,
+            &snapshot,
+            super::resume::Selection::Automatic,
+        )?
     {
         return Ok(());
     }
+    if let Intent::Checkpoint { ref key } = ticket.intent {
+        super::resume::prepare_slot(
+            context,
+            settings,
+            directory,
+            &snapshot,
+            super::resume::Selection::Timed(key),
+        )?;
+        return Ok(());
+    } else if matches!(ticket.intent, Intent::State { slot: 0.., .. })
+        && let Some(h) =
+            super::checkpoint::History::for_game(context, settings, super::checkpoint::Mode::Solo)
+        && let Ok(plan) = h.plan(None)
+    {
+        plan.write(directory)?;
+    }
     let mut controls = pin_paths(context, &ticket.paths)?;
     if let Intent::State { slot, .. } = ticket.intent {
+        // Explicit slot loads cannot overwrite a separately managed exit state.
+        controls.push_str("savestate_auto_save = \"false\"\n");
         if slot >= 0 {
             context
                 .argv
@@ -179,7 +207,7 @@ pub fn apply(
         ));
     } else {
         controls.push_str("savestate_auto_load = \"false\"\n");
-        if ticket.intent == Intent::Fresh {
+        if matches!(ticket.intent, Intent::Fresh | Intent::Sram) {
             controls.push_str("savestate_auto_save = \"false\"\n");
         }
     }

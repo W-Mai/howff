@@ -291,7 +291,7 @@ fn preview_confirmation_routes_use_the_same_hierarchy_and_keep_text_inside() {
                                     && bounds.y + bounds.h <= card.y + card.h,
                                 "{size:?} {case:?} {label} {bounds:?}"
                             );
-                            app.world.get::<Style>(entity)?.font_size
+                            match app.world.get::<Style>(entity)?.font_size { mirui::ui::FontSize::Pixels(size) => Some(size), _ => None }
                         })
                         .unwrap_or_else(|| panic!("{case:?} missing visible text {label}"))
                 };

@@ -1,0 +1,59 @@
+--- a/runloop.c
++++ b/runloop.c
+@@ -4067,0 +4068,7 @@
++#if defined(__linux__) || defined(HOWFF_CHECKPOINT_TEST)
++extern bool howff_checkpoint_host_ready(void);
++extern bool howff_checkpoint_open(void);
++extern void howff_checkpoint_tick(int64_t, bool, bool, bool);
++extern void howff_checkpoint_close(void);
++#endif
++
+@@ -4074,0 +4082,3 @@
++#if defined(__linux__) || defined(HOWFF_CHECKPOINT_TEST)
++   howff_checkpoint_close();
++#endif
+@@ -4395,0 +4406,7 @@
++#if defined(__linux__) || defined(HOWFF_CHECKPOINT_TEST)
++   if (!howff_checkpoint_open())
++   {
++      RARCH_ERR("[Howff] Checkpoint restore failed.\n");
++      return false;
++   }
++#endif
+@@ -7415,0 +7433,14 @@
++#if defined(__linux__) || defined(HOWFF_CHECKPOINT_TEST)
++   {
++      bool allowed = runloop_st->current_core_type == CORE_TYPE_PLAIN;
++#ifdef HAVE_CHEEVOS
++      allowed = allowed && !rcheevos_hardcore_active();
++#endif
++#ifdef HAVE_NETWORKING
++      howff_checkpoint_tick(current_time, netplay_is_enabled,
++            netplay_is_enabled && howff_checkpoint_host_ready(), allowed);
++#else
++      howff_checkpoint_tick(current_time, false, false, allowed);
++#endif
++   }
++#endif
+--- a/tasks/task_save.c
++++ b/tasks/task_save.c
+@@ -506,0 +507,6 @@
++#endif
++#if defined(__linux__) || defined(HOWFF_CHECKPOINT_TEST)
++#include <errno.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include "../howff_game_checkpoint.inc"
+--- a/network/netplay/netplay_frontend.c
++++ b/network/netplay/netplay_frontend.c
+@@ -9453,0 +9454,10 @@
++#if defined(__linux__) || defined(HOWFF_CHECKPOINT_TEST)
++bool howff_checkpoint_host_ready(void)
++{
++   const netplay_t *room = networking_driver_st.data;
++   /* IS_CONNECTED only reports client status. Exclude spectators and Link. */
++   return room && room->is_server && room->connected_players > 1
++         && room->modus == NETPLAY_MODUS_INPUT_FRAME_SYNC;
++}
++#endif
++

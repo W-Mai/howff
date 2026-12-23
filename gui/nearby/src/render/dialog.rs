@@ -5,7 +5,7 @@ use super::{
 use crate::launcher::confirmation::{Confirmation, Copy, Kind, Symbol};
 use mirui::prelude::*;
 use mirui::ui::widgets::{
-    Image, Text, TextAlign,
+    TextAlign,
     TextAlign::{Center, End, Start},
 };
 
@@ -28,11 +28,18 @@ pub(super) struct ConfirmationAction(pub bool);
 #[compose]
 fn glyph(kind: prop!(Symbol), size: i32, color: ColorToken) -> Entity {
     ui! {
-        Image (src: ${ icon(kind.get()) }, viewbox: 24, width: size, height: size, shrink: 0.0, color: color)
+        Image (
+            src: ${ icon(kind.get()) },
+            viewbox: 24,
+            width: size,
+            height: size,
+            shrink: 0.0,
+            color: color
+        )
     }
 }
 
-fn icon(kind: Symbol) -> mirui::ui::widgets::image::ImageSource {
+pub(super) fn icon(kind: Symbol) -> mirui::ui::widgets::image::ImageSource {
     let path = match kind {
         Symbol::Save => {
             path!(M 3 3 H 18 V 5 H 20 V 7 H 21 V 21 H 3 Z M 6 5 V 11 H 16 V 5 H 14 V 9 H 11 V 5 Z M 6 14 V 19 H 18 V 14 Z)
@@ -64,8 +71,17 @@ fn icon(kind: Symbol) -> mirui::ui::widgets::image::ImageSource {
 pub(super) fn heading(title: prop!(String), symbol: prop!(Symbol)) -> Entity {
     ui! {
         Column (min_width: 0, height: HEADING_HEIGHT + 1, shrink: 0.0) {
-            Row (min_width: 0, height: HEADING_HEIGHT, shrink: 0.0, align: AlignItems::Center,
-                column_gap: 9, padding: Padding { bottom: 6.into(), ..Default::default() }) {
+            Row (
+                min_width: 0,
+                height: HEADING_HEIGHT,
+                shrink: 0.0,
+                align: AlignItems::Center,
+                column_gap: 9,
+                padding: Padding {
+                    bottom: 6.into(),
+                    ..Default::default()
+                }
+            ) {
                 glyph (symbol, 21, ACCENT)
                 line (title, FOREGROUND, TITLE_SIZE, 32, Start)
             }
@@ -85,10 +101,18 @@ pub(super) fn line(
     ui! {
         Column (grow: 1.0, min_width: 0, height: height) {
             Text (
-                text: ${ value }, width: Dimension::percent(100), min_width: 0,
-                height: height, min_height: height, font: TITLE_FONT, font_size: size,
-                text_color: color, paragraph: super::widgets::paragraph(align, 1),
-            ) [FONT_PAINT]
+                text: ${ value },
+                width: Dimension::percent(100),
+                min_width: 0,
+                height: height,
+                min_height: height,
+                font: TITLE_FONT,
+                font_size: size,
+                text_color: color,
+                paragraph: super::widgets::paragraph(align, 1)
+            ) [
+                FONT_PAINT,
+            ]
         }
     }
 }
@@ -96,12 +120,25 @@ pub(super) fn line(
 #[compose]
 fn paragraph(value: prop!(String), color: ColorToken, size: u16, lines: prop!(u16)) -> Entity {
     ui! {
-        Column (grow: 1.0, min_width: 0, height: Dimension::percent(100), justify: JustifyContent::Center) {
+        Column (
+            grow: 1.0,
+            min_width: 0,
+            height: Dimension::percent(100),
+            justify: JustifyContent::Center
+        ) {
             Text (
-                text: ${ value }, min_width: 0, width: Dimension::percent(100),
-                min_height: MESSAGE_LINE, height: Dimension::Content, font: TITLE_FONT, font_size: size,
-                text_color: color, paragraph: ${ super::widgets::paragraph(Start, lines.get()) },
-            ) [FONT_PAINT]
+                text: ${ value },
+                min_width: 0,
+                width: Dimension::percent(100),
+                min_height: MESSAGE_LINE,
+                height: Dimension::Content,
+                font: TITLE_FONT,
+                font_size: size,
+                text_color: color,
+                paragraph: ${ super::widgets::paragraph(Start, lines.get()) }
+            ) [
+                FONT_PAINT,
+            ]
         }
     }
 }
@@ -170,8 +207,16 @@ impl CardLayout {
 #[compose]
 pub(super) fn overlay(state: model!(Confirmation), metrics: Metrics) -> Entity {
     ui! {
-        View (position: Position::Absolute, left: 0, top: 0,
-            width: Dimension::percent(100), height: Dimension::percent(100), container: true) [mirui::ui::IgnoreHitTest] {
+        View (
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            container: true
+        ) [
+            mirui::ui::IgnoreHitTest,
+        ] {
             walk ${ state.kind() } with kind by kind {
                 card (state, kind, metrics)
             }
@@ -190,18 +235,48 @@ fn card(state: model!(Confirmation), kind: Kind, metrics: Metrics) -> Entity {
     let size = CardLayout::new(metrics);
     let motion = super::material::PanelMotion::confirmation(state.clone());
     ui! {
-        Column (position: Position::Absolute, left: 0, top: 0, width: Dimension::percent(100), height: Dimension::percent(100),
-            align: AlignItems::Center, justify: JustifyContent::Center,
-            bg_color: ${ Color::rgba(8, 9, 12, (state.progress() * 154).to_int() as u8) }) {
-            Column (id: "confirmation-card", width: Dimension::percent(92), max_width: size.width, height: ${ size.height(&state.copy()) },
-                shrink: 0.0) [motion, mirui::ui::OffscreenRender::default().with_opacity(0)] {
-                Column (grow: 1.0, min_width: 0, min_height: 0, padding: Padding::all(size.inset), row_gap: size.gap,
-                    border_width: 1, border_color: DIVIDER, bg_color: DIALOG_SURFACE) {
+        Column (
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            bg_color: ${ Color::rgba(8, 9, 12, (state.progress() * 154).to_int() as u8) }
+        ) {
+            Column (
+                id: "confirmation-card",
+                width: Dimension::percent(92),
+                max_width: size.width,
+                height: ${ size.height(&state.copy()) },
+                shrink: 0.0
+            ) [
+                motion,
+                mirui::ui::OffscreenRender::default().with_opacity(0),
+            ] {
+                Column (
+                    grow: 1.0,
+                    min_width: 0,
+                    min_height: 0,
+                    padding: Padding::all(size.inset),
+                    row_gap: size.gap,
+                    border_width: 1,
+                    border_color: DIVIDER,
+                    bg_color: DIALOG_SURFACE
+                ) {
                     heading (${ state.copy().title }, ${ state.copy().symbol })
                     body (state, size)
                     Row (column_gap: 8, min_width: 0, height: ACTION_HEIGHT, shrink: 0.0) {
                         walk ${ 0..state.action_count() } with index by index {
-                            button (${ state.action(index) }, ${ if state.selected() == index { ACCENT } else { DIVIDER } }, index, layout, ACTION_HEIGHT, true)
+                            button (
+                                ${ state.action(index) },
+                                ${ if state.selected() == index { ACCENT } else { DIVIDER } },
+                                index,
+                                layout,
+                                ACTION_HEIGHT,
+                                true
+                            )
                         }
                     }
                 }
@@ -215,27 +290,58 @@ fn card(state: model!(Confirmation), kind: Kind, metrics: Metrics) -> Entity {
 fn body(state: model!(Confirmation), size: CardLayout) -> Entity {
     let guard = Symbol::Guard;
     ui! {
-        Column (id: "confirmation-body", height: ${ size.body_height(&state.copy()) }, shrink: 0.0,
-            min_width: 0, min_height: 0, row_gap: BODY_GAP, clip_children: true) {
+        Column (
+            id: "confirmation-body",
+            height: ${ size.body_height(&state.copy()) },
+            shrink: 0.0,
+            min_width: 0,
+            min_height: 0,
+            row_gap: BODY_GAP,
+            clip_children: true
+        ) {
             if ${ !state.copy().item.is_empty() } {
                 subject (state)
             }
             if ${ !state.copy().impact.is_empty() } {
-                Row (min_width: 0, height: ${ MESSAGE_LINE * i32::from(message_lines(&state.copy().impact, size.compact)) }, shrink: 0.0,
-                    column_gap: 8, align: AlignItems::FlexStart) {
-                    Column (width: 15, height: MESSAGE_LINE, shrink: 0.0, justify: JustifyContent::Center) {
+                Row (
+                    min_width: 0,
+                    height: ${ MESSAGE_LINE * i32::from(message_lines(&state.copy().impact, size.compact)) },
+                    shrink: 0.0,
+                    column_gap: 8,
+                    align: AlignItems::FlexStart
+                ) {
+                    Column (
+                        width: 15,
+                        height: MESSAGE_LINE,
+                        shrink: 0.0,
+                        justify: JustifyContent::Center
+                    ) {
                         if ${ state.copy().danger } {
                             glyph (guard, 15, ACCENT)
                         } else {
                             glyph (guard, 15, SECONDARY)
                         }
                     }
-                    paragraph (${ state.copy().impact }, FOREGROUND, MESSAGE_SIZE, ${ message_lines(&state.copy().impact, size.compact) })
+                    paragraph (
+                        ${ state.copy().impact },
+                        FOREGROUND,
+                        MESSAGE_SIZE,
+                        ${ message_lines(&state.copy().impact, size.compact) }
+                    )
                 }
             }
             if ${ !state.copy().note.is_empty() } {
-                Row (min_width: 0, height: ${ MESSAGE_LINE * i32::from(message_lines(&state.copy().note, size.compact)) }, shrink: 0.0) {
-                    paragraph (${ state.copy().note }, SECONDARY, DETAIL_SIZE, ${ message_lines(&state.copy().note, size.compact) })
+                Row (
+                    min_width: 0,
+                    height: ${ MESSAGE_LINE * i32::from(message_lines(&state.copy().note, size.compact)) },
+                    shrink: 0.0
+                ) {
+                    paragraph (
+                        ${ state.copy().note },
+                        SECONDARY,
+                        DETAIL_SIZE,
+                        ${ message_lines(&state.copy().note, size.compact) }
+                    )
                 }
             }
         }
@@ -247,29 +353,71 @@ fn subject(state: model!(Confirmation)) -> Entity {
     ui! {
         Row (min_width: 0, height: SUBJECT_HEIGHT, shrink: 0.0, bg_color: PANEL) {
             View (width: 3, height: Dimension::percent(100), bg_color: ACCENT, shrink: 0.0)
-            Row (grow: 1.0, min_width: 0, height: Dimension::percent(100), column_gap: 10,
-                align: AlignItems::Center, padding: Padding::all(9)) {
-                Row (width: 34, height: 34, shrink: 0.0, border_width: 1, border_color: DIVIDER,
-                    justify: JustifyContent::Center, align: AlignItems::Center) {
+            Row (
+                grow: 1.0,
+                min_width: 0,
+                height: Dimension::percent(100),
+                column_gap: 10,
+                align: AlignItems::Center,
+                padding: Padding::all(9)
+            ) {
+                Row (
+                    width: 34,
+                    height: 34,
+                    shrink: 0.0,
+                    border_width: 1,
+                    border_color: DIVIDER,
+                    justify: JustifyContent::Center,
+                    align: AlignItems::Center
+                ) {
                     glyph (${ state.copy().symbol }, 20, FOREGROUND)
                 }
-                Column (grow: 1.0, min_width: 0, height: ${ if state.copy().detail.is_empty() { SUBJECT_LINE } else { SUBJECT_LINE + DETAIL_LINE } }) {
+                Column (
+                    grow: 1.0,
+                    min_width: 0,
+                    height: ${
+                        if state.copy().detail.is_empty() {
+                            SUBJECT_LINE
+                        } else {
+                            SUBJECT_LINE + DETAIL_LINE
+                        }
+                    }
+                ) {
                     Row (min_width: 0, height: SUBJECT_LINE, align: AlignItems::Center) {
-                        line (${ state.copy().item }, FOREGROUND, SUBJECT_SIZE, SUBJECT_LINE, Start)
+                        line (
+                            ${ state.copy().item },
+                            FOREGROUND,
+                            SUBJECT_SIZE,
+                            SUBJECT_LINE,
+                            Start
+                        )
                     }
                     if ${ !state.copy().detail.is_empty() } {
                         Row (min_width: 0, height: DETAIL_LINE, align: AlignItems::Center) {
-                            line (${ state.copy().detail }, SECONDARY, DETAIL_SIZE, DETAIL_LINE, Start)
+                            line (
+                                ${ state.copy().detail },
+                                SECONDARY,
+                                DETAIL_SIZE,
+                                DETAIL_LINE,
+                                Start
+                            )
                         }
                     }
                 }
                 if ${ !state.copy().time.is_empty() } {
                     Text (
-                        text: ${ state.copy().time }, width: Dimension::Content, height: SUBJECT_LINE,
-                        shrink: 0.0, font: TITLE_FONT, font_size: DETAIL_SIZE, text_color: SECONDARY,
+                        text: ${ state.copy().time },
+                        width: Dimension::Content,
+                        height: SUBJECT_LINE,
+                        shrink: 0.0,
+                        font: TITLE_FONT,
+                        font_size: DETAIL_SIZE,
+                        text_color: SECONDARY,
                         paragraph: super::widgets::paragraph(End, 1),
-                        transform: ${ mirui::types::Transform::translate(Fixed::ZERO, Fixed::from_int(-DETAIL_LINE / 2)) },
-                    ) [FONT_PAINT]
+                        transform: ${ mirui::types::Transform::translate(Fixed::ZERO, Fixed::from_int(-DETAIL_LINE / 2)) }
+                    ) [
+                        FONT_PAINT,
+                    ]
                 }
             }
         }
@@ -287,23 +435,43 @@ pub(super) fn button(
 ) -> Entity {
     ui! {
         Column (
-            grow: 1.0, min_width: 0, min_height: height, height: height, shrink: 0.0,
-            bg_color: PANEL, border_width: 2,
+            grow: 1.0,
+            min_width: 0,
+            min_height: height,
+            height: height,
+            shrink: 0.0,
+            bg_color: PANEL,
+            border_width: 2,
             border_color: ${ outline },
-            justify: JustifyContent::Center, padding: Padding::all(3),
-            container: true,
-        ) [ActionAnchor(index, layout), ConfirmationAction(confirmation)] {
+            justify: JustifyContent::Center,
+            padding: Padding::all(3),
+            container: true
+        ) [
+            ActionAnchor(index, layout),
+            ConfirmationAction(confirmation),
+        ] {
             Text (
-                text: ${ label }, min_width: 0, width: Dimension::percent(100),
-                height: height - 8, min_height: i32::from(ACTION_SIZE),
-                font: TITLE_FONT, font_size: ACTION_SIZE, text_color: FOREGROUND,
+                text: ${ label },
+                min_width: 0,
+                width: Dimension::percent(100),
+                height: height - 8,
+                min_height: i32::from(ACTION_SIZE),
+                font: TITLE_FONT,
+                font_size: ACTION_SIZE,
+                text_color: FOREGROUND,
                 paragraph: super::widgets::paragraph(Center, 1)
-            ) [FONT_PAINT]
+            ) [
+                FONT_PAINT,
+            ]
             if confirmation {
                 View (
-                    position: Position::Absolute, left: 0, top: Dimension::percent(100),
-                    width: Dimension::percent(100), height: 3,
-                    visible: ${ outline.get() == ACCENT }, bg_color: DIALOG_SHADOW,
+                    position: Position::Absolute,
+                    left: 0,
+                    top: Dimension::percent(100),
+                    width: Dimension::percent(100),
+                    height: 3,
+                    visible: ${ outline.get() == ACCENT },
+                    bg_color: DIALOG_SHADOW
                 )
                 focus_actor (${ outline.get() == ACCENT })
             }
@@ -313,16 +481,32 @@ pub(super) fn button(
 
 #[compose]
 fn focus_actor(shown: prop!(bool)) -> Entity {
+    let device = res!(super::device_status::Runtime).with(|runtime| runtime.0.clone());
     let state = res!(super::state::DisplayRuntime).with(|runtime| runtime.state.clone());
     let actions = state.launcher();
     ui! {
         Row (
-            position: Position::Absolute, left: 0, top: 0,
-            width: Dimension::percent(100), height: 0,
-            visible: ${ shown }, align: AlignItems::Center, justify: JustifyContent::FlexEnd,
-        ) [mirui::ui::IgnoreHitTest] {
-            View (width: 32, height: 48, transform: ${ mirui::types::Transform::scale(Fixed::HALF, Fixed::HALF) }) [
-                super::pixel::ActorSprite { state: state.clone(), actions: actions.clone() },
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: 0,
+            visible: ${ shown },
+            align: AlignItems::Center,
+            justify: JustifyContent::FlexEnd
+        ) [
+            mirui::ui::IgnoreHitTest,
+        ] {
+            View (
+                width: 32,
+                height: 48,
+                transform: ${ mirui::types::Transform::scale(Fixed::HALF, Fixed::HALF) }
+            ) [
+                super::pixel::ActorSprite {
+                    status: device.clone(),
+                    state: state.clone(),
+                    actions: actions.clone(),
+                },
             ]
         }
     }

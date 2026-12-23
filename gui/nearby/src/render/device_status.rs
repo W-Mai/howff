@@ -1,10 +1,7 @@
 use super::{style::*, widgets::paragraph};
 use howff_platform::device::{Battery, Status, Wireless};
 use mirui::prelude::*;
-use mirui::ui::widgets::{
-    Image, Text,
-    TextAlign::{Center, End},
-};
+use mirui::ui::widgets::TextAlign::{Center, End};
 
 #[cfg(any(target_os = "linux", test))]
 pub(super) const PLUG_GLYPH: mirui::render::path::Path =
@@ -125,6 +122,7 @@ fn status_contents(status: model!(DeviceStatus), color: ColorToken) -> Entity {
                     src: path!(M 3 17 L 17 3 L 20 6 L 6 20 Z)
                 )
             }
+            battery_slot (status.clone(), color)
             Text (
                 text: ${ status.clock() },
                 width: CLOCK_WIDTH,
@@ -137,7 +135,6 @@ fn status_contents(status: model!(DeviceStatus), color: ColorToken) -> Entity {
             ) [
                 FONT_PAINT,
             ]
-            battery_slot (status, color)
         }
     }
 }
@@ -157,13 +154,23 @@ fn battery_slot(status: model!(DeviceStatus), color: ColorToken) -> Entity {
         let connector = power.clone();
         ui! {
             View (width: BATTERY_WIDTH, height: BATTERY_HEIGHT, shrink: 0.0, container: true) {
-                View (width: BATTERY_WIDTH, height: BATTERY_HEIGHT, transform: ${ battery_pose(pose.plug()) }) {
+                View (
+                    width: BATTERY_WIDTH,
+                    height: BATTERY_HEIGHT,
+                    transform: ${ battery_pose(pose.plug()) }
+                ) {
                     battery (status, color)
                 }
                 if ${ power.plug().is_some() } {
                     Image (
-                        position: Position::Absolute, top: 1, left: BATTERY_WIDTH + 1,
-                        width: 13, height: 16, viewbox: 16, src: PLUG_GLYPH, color: ACCENT,
+                        position: Position::Absolute,
+                        top: 1,
+                        left: BATTERY_WIDTH + 1,
+                        width: 13,
+                        height: 16,
+                        viewbox: 16,
+                        src: PLUG_GLYPH,
+                        color: ACCENT,
                         transform: ${ plug_pose(connector.plug()) }
                     )
                 }
@@ -194,26 +201,41 @@ fn plug_pose(plug: Option<crate::launcher::power::Plug>) -> mirui::types::Transf
 fn battery(status: model!(DeviceStatus), color: ColorToken) -> Entity {
     let digits = status.clone();
     let outline = status.clone();
+    let contrast = if color == SHELL_TEXT {
+        SHELL
+    } else {
+        BACKGROUND
+    };
     ui! {
         Row (width: BATTERY_WIDTH, height: BATTERY_HEIGHT, shrink: 0.0, align: AlignItems::Center) {
             View (
-                width: BATTERY_BODY, height: BATTERY_HEIGHT, shrink: 0.0,
-                border_width: 1, border_radius: BATTERY_CORNER,
+                width: BATTERY_BODY,
+                height: BATTERY_HEIGHT,
+                shrink: 0.0,
+                border_width: 1,
+                border_radius: BATTERY_CORNER,
                 border_color: ${ if outline.low_battery() { CLAY } else { color } },
                 container: true
             ) {
                 battery_digits (digits, color, 0, 0)
                 View (
-                    position: Position::Absolute, left: CHARGE_INSET, top: CHARGE_INSET,
-                    width: ${ status.charge_width() }, height: BATTERY_HEIGHT - 2 * CHARGE_INSET,
-                    border_radius: 1, container: true, clip_children: true,
+                    position: Position::Absolute,
+                    left: CHARGE_INSET,
+                    top: CHARGE_INSET,
+                    width: ${ status.charge_width() },
+                    height: BATTERY_HEIGHT - 2 * CHARGE_INSET,
+                    border_radius: 1,
+                    container: true,
+                    clip_children: true,
                     bg_color: ${ if status.low_battery() { CLAY } else { color } }
                 ) {
-                    battery_digits (status.clone(), BACKGROUND, -CHARGE_INSET, -CHARGE_INSET)
+                    battery_digits (status.clone(), contrast, -CHARGE_INSET, -CHARGE_INSET)
                 }
             }
             View (
-                width: BATTERY_TERMINAL, height: 6, border_radius: 1,
+                width: BATTERY_TERMINAL,
+                height: 6,
+                border_radius: 1,
                 bg_color: ${ if status.charging() { ACCENT } else if status.low_battery() { CLAY } else { color } }
             )
         }
@@ -224,7 +246,9 @@ fn battery(status: model!(DeviceStatus), color: ColorToken) -> Entity {
 fn battery_digits(status: model!(DeviceStatus), color: ColorToken, left: i32, top: i32) -> Entity {
     ui! {
         Text (
-            position: Position::Absolute, left: left, top: top + 2,
+            position: Position::Absolute,
+            left: left,
+            top: top + 2,
             width: BATTERY_BODY,
             height: Dimension::Content,
             text: ${ status.battery_label() },
@@ -232,6 +256,8 @@ fn battery_digits(status: model!(DeviceStatus), color: ColorToken, left: i32, to
             font_size: BODY_SIZE,
             text_color: color,
             paragraph: paragraph(Center, 1)
-        ) [FONT_PAINT]
+        ) [
+            FONT_PAINT,
+        ]
     }
 }

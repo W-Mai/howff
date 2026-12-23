@@ -27,6 +27,8 @@ pub(super) struct Library {
     schema: u32,
     pub favorites: BTreeMap<String, Entry>,
     pub recent: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub shelf: howff_menu::shelf::Presentation,
     pub favorite_sort: Sort,
 }
 
@@ -36,6 +38,7 @@ impl Default for Library {
             schema: 1,
             favorites: BTreeMap::new(),
             recent: BTreeMap::new(),
+            shelf: Default::default(),
             favorite_sort: Sort::Name,
         }
     }
@@ -46,6 +49,35 @@ pub(super) fn key(path: &Path) -> String {
 }
 
 impl Library {
+    // Indexed rows own launch data. A missing catalog label must not erase a
+    // known local title or transfer a title between two different paths.
+    pub(super) fn display_name<'a>(&'a self, entry: &'a Entry, key: &str) -> &'a str {
+        if entry.directory || super::metadata::is_display_name(&entry.path, &entry.name) {
+            return &entry.name;
+        }
+        self.favorites
+            .get(key)
+            .filter(|saved| {
+                saved.path == entry.path
+                    && !saved.directory
+                    && super::metadata::is_display_name(&entry.path, &saved.name)
+            })
+            .map_or(&entry.name, |saved| &saved.name)
+    }
+
+    pub(super) fn presented(&self, mut entry: Entry) -> Entry {
+        if !entry.directory
+            && !self.favorites.is_empty()
+            && !super::metadata::is_display_name(&entry.path, &entry.name)
+        {
+            let name = self.display_name(&entry, &entry.key());
+            if name != entry.name {
+                entry.name = name.to_owned();
+            }
+        }
+        entry
+    }
+
     pub fn load(root: &Path) -> Result<Self> {
         let path = root.join(arkos::application::LIBRARY.local());
         if !path.exists() {
@@ -63,6 +95,17 @@ impl Library {
             "Unsupported library record",
         )?;
         Ok(value)
+    }
+
+    pub fn cycle_shelf(root: &Path) -> Result<Self> {
+        use howff_menu::shelf::Presentation::{Grid, Rack};
+        Self::change(root, |value| {
+            value.shelf = match value.shelf {
+                Grid => Rack,
+                Rack => Grid,
+            };
+            Ok(())
+        })
     }
 
     fn change(root: &Path, change: impl FnOnce(&mut Self) -> Result<()>) -> Result<Self> {
@@ -149,12 +192,28 @@ mod tests {
             image: None,
             extensions: String::new(),
         };
+        use howff_menu::shelf::Presentation;
+        std::fs::write(
+            root.join("library.json"),
+            br#"{"schema":1,"favorites":{},"recent":{},"favorite_sort":"name"}"#,
+        )
+        .unwrap();
+        assert_eq!(Library::load(&root).unwrap().shelf, Presentation::Grid);
         Library::toggle(&root, &entry).unwrap();
+        assert_eq!(
+            Library::cycle_shelf(&root).unwrap().shelf,
+            Presentation::Rack
+        );
         Library::used(&root, &entry.path).unwrap();
         let value = Library::sort(&root).unwrap();
         assert_eq!(value.favorites.len(), 1);
         assert_eq!(value.recent.len(), 1);
         assert!(value.favorite_sort == Sort::Recent);
+        assert_eq!(value.shelf, Presentation::Rack);
+        assert_eq!(
+            Library::cycle_shelf(&root).unwrap().shelf,
+            Presentation::Grid
+        );
         std::fs::write(root.join("library.json"), b"unreadable").unwrap();
         assert!(Library::toggle(&root, &entry).is_err());
         assert_eq!(

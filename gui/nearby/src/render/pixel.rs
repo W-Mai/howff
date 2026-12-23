@@ -60,6 +60,7 @@ pub(super) struct WalkerSprite {
 
 #[component]
 pub(super) struct ActorSprite {
+    pub status: model!(super::device_status::DeviceStatus),
     pub state: model!(DisplayState),
     pub actions: model!(crate::launcher::Launcher),
 }
@@ -80,12 +81,76 @@ pub(super) struct SearchSprite {
     pub state: model!(DisplayState),
 }
 
+#[component]
+pub(super) enum Trim {
+    Spine,
+    Body,
+    Fasteners,
+    Rivet,
+}
+
+// These details are part of the case and never participate in layout or hit testing.
+#[view(component=Trim,priority=60,invalidation=Visual)]
+pub(super) fn trim(component: component!(), paint: paint!(), theme: res!(Theme)) {
+    static GRIP: Path = path!(M 0 0 H 3 V 3 H 0 Z M 0 6 H 3 V 9 H 0 Z M 0 12 H 3 V 15 H 0 Z
+        M 0 18 H 3 V 21 H 0 Z M 0 24 H 3 V 27 H 0 Z);
+    static SCREW: Path = path!(M 1 0 H 5 V 1 H 6 V 5 H 5 V 6 H 1 V 5 H 0 V 1 H 1 Z);
+    static SLOT: Path = path!(M 1 4 L 4 1 H 5 V 2 L 2 5 H 1 Z);
+    let rect = paint.rect();
+    let (w, h) = (rect.w.to_int(), rect.h.to_int());
+    let mut p = Painter {
+        theme: &theme,
+        emit: |cmd: DrawCommand<'_>| draw_in_view(paint, cmd),
+        width: w,
+        height: h,
+        unit: 1,
+    };
+    match component {
+        Trim::Spine if w >= 22 && h >= 40 => {
+            static ARROW: Path = path!(M 0 2 H 3 V 0 H 5 V 2 H 8 V 3 H 7 V 4 H 6 V 5 H 5 V 6 H 3 V 5 H 2 V 4 H 1 V 3 H 0 Z);
+            let grip = super::rack::GRIP;
+            p.fill(5, 5, w - 10, 2, Color::rgb(138, 142, 151));
+            let inset = 5 + (w - 10) / 10;
+            for y in [9, 13, 17] {
+                p.fill(inset, y, w - 2 * inset, 2, grip);
+            }
+            p.fill((w - 22) / 2, h - 19, 22, 5, grip);
+            p.contour(&ARROW, (w - 8) / 2, h - 12, 1, grip);
+        }
+        Trim::Body if w >= 16 && h >= 20 => {
+            if w > 98 {
+                p.fill(42, 6, w - 96, 2, CARTRIDGE_RECESS);
+                p.fill(42, 9, w - 96, 1, CARTRIDGE_RIM);
+            }
+            if h >= 46 {
+                for x in [0, w - 3] {
+                    p.contour(&GRIP, x, (h - 27) / 2 + 5, 1, CARTRIDGE_TRIM);
+                }
+            }
+        }
+        Trim::Fasteners | Trim::Rivet if w >= 6 && h >= 6 => {
+            let mut screw = |x| {
+                p.contour(&SCREW, x, (h - 6) / 2, 1, CARTRIDGE_RECESS);
+                p.contour(&SLOT, x, (h - 6) / 2, 1, CARTRIDGE_RIM);
+            };
+            if matches!(component, Trim::Rivet) {
+                screw(0)
+            } else if w >= 18 {
+                screw(w / 20 - 3);
+                screw(w - w / 20 - 3);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 #[component]
 pub(super) enum Scenery {
     Logo,
     Map,
     Margins,
+
     Landscape,
     Ridge,
 }
@@ -227,12 +292,9 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
         match kind {
             Scenery::Logo => {
                 let scale = (w.min(h) / 24).max(1);
-                self.fill(0, 0, w, h, BACKGROUND);
-                self.fill(4, 4, w - 8, h - 8, SKY);
-                self.tree(w - 5 * scale, h - 4 * scale, scale, ACCENT);
-                self.tent(w / 2 - 2 * scale, h - 5 * scale, scale);
-                self.fill(4, h - 5, w - 8, 2, ACCENT);
+                self.tent(w / 2, h / 2 + 6 * scale, scale);
             }
+
             Scenery::Map | Scenery::Margins | Scenery::Ridge => {}
             Scenery::Landscape => {
                 let floor = h - 10;
@@ -356,6 +418,34 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
         }
         self.fill(x - 8, y, 19, 4, DIVIDER);
     }
+    fn campfire(&mut self, x: i32, y: i32, wave: Option<u16>) {
+        let beat = wave.unwrap_or(0);
+        let sway = match beat / 115 % 4 {
+            0 => -3,
+            2 => 3,
+            _ => 0,
+        };
+        let spark = i32::from(beat / 70 % 4) * 3;
+        self.fill(x - 18, y - 4, 36, 4, CARTRIDGE_RECESS);
+        self.fill(x - 14, y - 8, 28, 4, CLAY);
+        self.fill(x - 10, y - 17, 20, 13, ACCENT);
+        self.fill(x - 6 + sway, y - 23, 12, 13, ACCENT);
+        self.fill(x - 2 + sway, y - 28, 5, 8, ACCENT);
+        self.fill(x - 5, y - 14, 10, 10, CARTRIDGE_REFLECTION);
+        self.fill(x - 2, y - 18, 5, 11, CARTRIDGE_REFLECTION);
+        self.fill(x + 8 - sway, y - 23 - spark, 3, 3, CARTRIDGE_REFLECTION);
+        if let Some(age) = wave {
+            let reach = (x / 2 - 2).min(56);
+            let travel = i32::from(age % timing::WAVE_MS) * reach / i32::from(timing::WAVE_MS);
+            let tint = self.alpha(ACCENT, ((reach - travel) * 180 / reach.max(1)) as u8);
+            for sign in [-1, 1] {
+                let x = x / 2 + sign * travel;
+                self.fill(x - 1, y - 21, 3, 13, tint);
+                self.fill(x - 1 - sign * 4, y - 26, 3, 5, tint);
+                self.fill(x - 1 - sign * 4, y - 8, 3, 5, tint);
+            }
+        }
+    }
     fn beacon(&mut self, x: i32, y: i32, wave: Option<u16>) {
         self.fill(x - 10, y - 12, 20, 12, FOREGROUND);
         self.fill(x - 4, y - 26, 8, 14, ACCENT);
@@ -464,7 +554,7 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
         let cycle = i32::from(timing::WAVE_MS);
         let arrival = i32::from(frame.phase_age.min(320));
         let tip = |x| mid + (x - mid) * arrival / 320;
-        let scan = |x| x + (mid - x) * tick / cycle;
+        let scan = |x| x + (mid - x) * (tick % cycle) / cycle;
         match frame.phase {
             Creating | WaitingPeer | Connecting | NetworkReconnecting => {
                 for (end, side) in [(left, -1), (right, 1)] {
@@ -486,6 +576,15 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
                 for x in ends.map(scan) {
                     self.fill(x - 2, y - 4, 4, 10, ACCENT);
                 }
+                // Contacts meet at the hub only after the peers finish matching.
+                for (end, side) in [(left, 1), (right, -1)] {
+                    let plug = end + side * 8;
+                    self.fill(plug - 5, y - 6, 10, 14, SHELL);
+                    self.fill(plug - 3, y - 4, 6, 6, TICKET);
+                    for pin in [-3, 0, 3] {
+                        self.fill(plug + pin - 1, y + 4, 2, 3, WARNING);
+                    }
+                }
                 self.fill(mid - 3, y - 5, 6, 12, WARNING);
             }
             HostReady | WaitingStart | NetworkConnected | Starting => {
@@ -498,6 +597,18 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
                 // Each tip rises with its player's hand as the ready animation lands.
                 for (x, hop) in [(a, hops[0]), (b, hops[1])] {
                     self.fill(x - 1, y + hop, 3, 3 - hop, ACCENT);
+                }
+                if arrival == 320 && !frame.network_only {
+                    for (end, side) in [(a, 1), (b, -1)] {
+                        let plug = end + side * 9;
+                        self.fill(plug - 4, y - 2, 8, 7, SHELL);
+                        self.fill(plug - 2, y, 4, 3, WARNING);
+                        if frame.wave.is_some() {
+                            let packet = scan(plug);
+                            self.fill(packet - 3, y - 1, 6, 5, WARNING);
+                            self.fill(packet - 1, y, 2, 3, TICKET);
+                        }
+                    }
                 }
                 if frame.phase == Starting {
                     for i in 0..3 {
@@ -758,8 +869,12 @@ pub(super) fn session_sprite(
 
 #[view(component = ActorSprite, priority = 60)]
 pub(super) fn actor_sprite(
-    state: model!(component.state, watch(actor_motion)),
-    actions: model!(component.actions, watch(menu_selection, selection_age)),
+    device: model!(component.status, watch(low_battery)),
+    state: model!(component.state, watch(actor_motion, looking)),
+    actions: model!(
+        component.actions,
+        watch(menu_selection, selection_age, equipment)
+    ),
     paint: paint!(),
     theme: res!(Theme),
 ) {
@@ -814,6 +929,48 @@ pub(super) fn actor_sprite(
             frame.selected == Some(0)
         },
     );
+    if !session && painter.width >= 30 && painter.height >= 38 {
+        let x = painter.width / 2;
+        let y = painter.height - 38 + hop;
+        if y < 0 {
+            return;
+        }
+        use howff_menu::MenuAction::*;
+        if device.low_battery() {
+            painter.fill(x - 14, y + 18, 8, 12, SHELL_EDGE);
+            painter.fill(x - 12, y + 20, 4, 8, TICKET);
+            painter.fill(x - 12, y + 25, 4, 3, CLAY);
+        }
+        match actions
+            .equipment()
+            .or_else(|| state.looking().then_some(OpenWifi))
+        {
+            Some(ShowSaveManager | ShowSaveDetails) => {
+                painter.fill(x + 3, y + 19, 11, 11, SHELL_EDGE);
+                painter.fill(x + 5, y + 20, 6, 3, TICKET);
+                painter.fill(x + 5, y + 26, 7, 3, WARNING);
+            }
+            Some(ShowGameSettings | ShowTools | ShowControls | ShowDevice) => {
+                painter.fill(x + 9, y + 16, 3, 13, SHELL_EDGE);
+                painter.fill(x + 6, y + 15, 9, 5, SECONDARY);
+                painter.fill(x + 6, y + 12, 3, 4, SECONDARY);
+                painter.fill(x + 12, y + 12, 3, 4, SECONDARY);
+            }
+            Some(Volume | ToggleSound) => {
+                painter.fill(x - 8, y, 16, 3, SHELL_EDGE);
+                for dx in [-11, 6] {
+                    painter.fill(x + dx, y + 2, 4, 10, SHELL_EDGE);
+                    painter.fill(x + dx, y + 10, 5, 7, WARNING);
+                }
+            }
+            Some(OpenWifi | ManageNetwork | Multiplayer) => {
+                painter.fill(x + 5, y + 10, 9, 6, SHELL_EDGE);
+                painter.fill(x + 7, y + 11, 6, 2, WARNING);
+                painter.fill(x + 10, y + 17, 3, 8, actor::HOST);
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(super) fn cursor_frame(mut frame: Frame, selected: Option<usize>, age: u16) -> Frame {
@@ -1022,7 +1179,7 @@ fn draw(
         Kind::Session => {
             p.session(w, h, frame);
         }
-        Kind::Search => p.beacon(w / 2, h - 8, frame.wave),
+        Kind::Search => p.campfire(w / 2, h - 6, frame.wave),
         Kind::Signal {
             index,
             strength,
@@ -1064,7 +1221,7 @@ pub(super) enum Stage {
 
 #[compose]
 pub(super) fn art(state: model!(DisplayState), kind: Stage, height: i32) -> Entity {
-    let scenery = if matches!(kind, Stage::Session | Stage::Search) {
+    let scenery = if matches!(kind, Stage::Session) {
         Scenery::Landscape
     } else {
         Scenery::Map
@@ -1081,21 +1238,21 @@ pub(super) fn art(state: model!(DisplayState), kind: Stage, height: i32) -> Enti
             super::deck::ActorAnchor(kind),
         ] {
             match kind {
-                Stage :: Walker => {
+                Stage::Walker => {
                     View (grow: 1.0, width: Dimension::percent(100)) [
                         WalkerSprite {
                             state: state.clone(),
                         },
                     ]
                 }
-                Stage :: Search => {
+                Stage::Search => {
                     View (grow: 1.0, width: Dimension::percent(100)) [
                         SearchSprite {
                             state: state.clone(),
                         },
                     ]
                 }
-                Stage :: Session => {
+                Stage::Session => {
                     View (grow: 1.0, width: Dimension::percent(100)) [
                         SessionSprite {
                             state: state.clone(),
@@ -1404,6 +1561,81 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+pub(super) struct PaletteWave {
+    state: model!(crate::settings::Settings),
+}
+
+#[compose]
+pub(super) fn palette_layer(state: model!(crate::settings::Settings)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            visible: ${ state.ripple().is_some() }
+        ) [
+            PaletteWave {
+                state: state.clone(),
+            },
+            mirui::ui::IgnoreHitTest,
+        ]
+    }
+}
+
+#[view(component=PaletteWave,invalidation=Visual)]
+pub(super) fn palette_wave(
+    state: model!(component.state, watch(ripple)),
+    paint: paint!(),
+    theme: res!(Theme),
+) {
+    let Some((origin, step)) = state.ripple else {
+        return;
+    };
+    let bounds = paint.rect();
+    let w = bounds.w.to_int();
+    let h = bounds.h.to_int();
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let cell = (h / 24).max(1);
+    let cx = origin.x.to_int().clamp(0, w) / cell;
+    let cy = origin.y.to_int().clamp(0, h) / cell;
+    let reach = cx.max(w / cell - cx) + cy.max(h / cell - cy) + 5;
+    let radius = reach * step / 64;
+    let color = theme.resolve(ACCENT);
+    // Two runs per scanline, independent of horizontal resolution.
+    for row in 0..=(h - 1) / cell {
+        let dx = radius - (cy - row).abs();
+        if dx < 0 {
+            continue;
+        }
+        for (a, b) in [
+            (cx - dx, cx - (dx - 2).max(0)),
+            (cx + (dx - 2).max(0), cx + dx + 1),
+        ] {
+            let x = (a * cell).max(0);
+            let width = (b * cell).min(w) - x;
+            if width > 0 {
+                let y = row * cell;
+                draw_in_view(
+                    paint,
+                    DrawCommand::Fill {
+                        area: Rect::new(x, y, width, cell.min(h - y)),
+                        color,
+                        transform: Transform::IDENTITY,
+                        quad: None,
+                        radius: Fixed::ZERO,
+                        opa: 90,
+                    },
+                );
             }
         }
     }

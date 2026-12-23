@@ -25,7 +25,7 @@ pub enum Intent {
     Play(Entry),
     SavedPlay(Entry, String),
     RestorePlay(Entry, String),
-    Multiplayer(Entry),
+    Multiplayer(Entry, Option<String>),
     Discovery,
     Network,
     Exit,
@@ -110,6 +110,7 @@ pub struct Controller {
     wifi_return: MenuAction,
     configuration: configuration::Service,
     saves: saves::Service,
+    returning: Option<String>,
     resume: resume::Service,
     saves_from_configuration: bool,
     management: management::Service,
@@ -150,6 +151,7 @@ impl Controller {
             wifi_return: MenuAction::OpenWifi,
             configuration: Default::default(),
             saves: Default::default(),
+            returning: None,
             resume: Default::default(),
             saves_from_configuration: false,
             management: Default::default(),
@@ -193,6 +195,9 @@ impl Controller {
         for browser in &mut self.browsers {
             browser.reopen();
         }
+        if let Some(key) = &self.returning {
+            self.browsers[self.tab.min(1)].select_key(key);
+        }
     }
     fn game(&self) -> Option<Entry> {
         self.browsers[self.tab.min(1)].game()
@@ -222,7 +227,6 @@ impl Controller {
                 ),
                 MenuItem::available(ShowGameDetails, "游戏详情"),
                 MenuItem::available(ShowGameSettings, "游戏设置"),
-                MenuItem::available(Back, "返回"),
             ],
             Some(Overlay::Details(Section::Overview)) => vec![
                 MenuItem::available(ShowCoreDetails, "运行核心")
@@ -254,6 +258,12 @@ impl Controller {
                 },
                 MenuItem::available(ShowExit, "返回原系统"),
                 MenuItem::available(ShowPower, "电源"),
+                MenuItem::available(CycleShelf, "收藏布局").with_value(
+                    match self.browsers[0].shelf_mode() {
+                        howff_menu::shelf::Presentation::Grid => "网格",
+                        howff_menu::shelf::Presentation::Rack => "卡带架",
+                    },
+                ),
             ],
             Some(Overlay::Controls) => self.controls.items(),
             Some(Overlay::Tools) => self.tools.items(),
@@ -379,7 +389,11 @@ impl Controller {
             Some(Overlay::Details(Section::Storage)) => "存储空间",
             None => "",
         };
-        view["launcher"] = json!({"enabled":true,"tab":self.tab,"navigation":false,"key":game.as_ref().map(Entry::key).unwrap_or_default(),"netplay":game.as_ref().is_some_and(Entry::netplay),"overlay":title,"overlay_kind":match parent {Some(Overlay::Game)=>"game",Some(Overlay::System)=>"system",Some(Overlay::Controls)=>"controls",Some(Overlay::Tools)=>"tools",Some(Overlay::Exit)=>"exit",Some(Overlay::Power)=>"power",Some(Overlay::ConfirmPower(_))=>"confirm_power",Some(Overlay::Network)=>"network",Some(Overlay::ConfirmRestorePlay)=>"confirm_restore_play",Some(Overlay::Details(_))=>"details",Some(Overlay::Wifi)=>"wifi",Some(Overlay::Configuration)=>"configuration",Some(Overlay::Saves)=>"saves",Some(Overlay::Management)=>"management",None=>""},"items":options,"selected":selected,"retained":Self::retained()});
+        let returning = self
+            .returning
+            .take()
+            .is_some_and(|key| game.as_ref().is_some_and(|game| game.key() == key));
+        view["launcher"] = json!({"enabled":true,"returning":returning,"photo":self.resume.photo,"tab":self.tab,"navigation":false,"key":game.as_ref().map(Entry::key).unwrap_or_default(),"netplay":game.as_ref().is_some_and(Entry::netplay),"overlay":title,"overlay_kind":match parent {Some(Overlay::Game)=>"game",Some(Overlay::System)=>"system",Some(Overlay::Controls)=>"controls",Some(Overlay::Tools)=>"tools",Some(Overlay::Exit)=>"exit",Some(Overlay::Power)=>"power",Some(Overlay::ConfirmPower(_))=>"confirm_power",Some(Overlay::Network)=>"network",Some(Overlay::ConfirmRestorePlay)=>"confirm_restore_play",Some(Overlay::Details(_))=>"details",Some(Overlay::Wifi)=>"wifi",Some(Overlay::Configuration)=>"configuration",Some(Overlay::Saves)=>"saves",Some(Overlay::Management)=>"management",None=>""},"items":options,"selected":selected,"retained":Self::retained()});
         if let Some((kind, _, _, title)) = confirmation {
             view["launcher"]["confirmation"] = json!(howff_menu::MenuConfirmation {
                 kind,
@@ -463,7 +477,7 @@ impl Controller {
                 Ok(None)
             }
             "launch" => Ok(Some(Intent::Play(entry))),
-            "multiplayer" if entry.netplay() => Ok(Some(Intent::Multiplayer(entry))),
+            "multiplayer" if entry.netplay() => Ok(Some(Intent::Multiplayer(entry, None))),
             "multiplayer" => {
                 self.status = "此游戏的启动方式暂未接入附近联机".into();
                 Ok(None)
@@ -557,6 +571,18 @@ impl Controller {
                         }
                         _ => {}
                     }
+                    return Ok(None);
+                }
+                if overlay == Overlay::Game {
+                    self.selection = match (self.selection, action) {
+                        (i, "down") if i < 2 => i + 1,
+                        (2, "down") => 4,
+                        (i, "up") if i >= 3 => 2,
+                        (i, "up") => i.saturating_sub(1),
+                        (i, "left") => i.saturating_sub(1),
+                        (i, "right") => (i + 1).min(options.len() - 1),
+                        (i, _) => i,
+                    };
                     return Ok(None);
                 }
                 let delta = match action {
@@ -745,6 +771,13 @@ impl Controller {
                     .clone()
                     .zip(self.disconnect_for_play.take())
                     .map(|(entry, network)| Intent::RestorePlay(entry, network))),
+                MenuAction::CycleShelf => {
+                    if let Err(error) = self.browsers[0].cycle_shelf() {
+                        self.overlay = Some(Overlay::System);
+                        self.status = format!("无法保存收藏布局：{error}");
+                    }
+                    Ok(None)
+                }
                 MenuAction::CycleTheme | MenuAction::ToggleSound | MenuAction::Back => Ok(None),
                 MenuAction::Volume
                 | MenuAction::Brightness
@@ -880,6 +913,7 @@ impl Controller {
             if !self.configuration.view.saving {
                 self.overlay = Some(Overlay::Game);
                 if let Some(entry) = self.entry.as_ref() {
+                    self.resume.invalidate();
                     self.resume.open(entry);
                 }
                 self.selection = self
@@ -900,6 +934,7 @@ impl Controller {
         }
     }
     fn close_saves(&mut self) {
+        self.resume.invalidate();
         self.saves.close_after = false;
         self.overlay = Some(if self.saves_from_configuration {
             Overlay::Configuration
@@ -927,9 +962,10 @@ impl Controller {
             return None;
         }
         let entry = self.entry.clone()?;
-        self.saves
-            .take_launch()
-            .map(|id| Intent::SavedPlay(entry, id))
+        self.saves.take_launch().map(|next| match next {
+            saves::Next::Play(id) => Intent::SavedPlay(entry, id),
+            saves::Next::Host(key) => Intent::Multiplayer(entry, Some(key)),
+        })
     }
     pub fn management_request(
         &mut self,
@@ -1037,34 +1073,40 @@ fn run_page(application: bool) -> Result<i32> {
         let result = (|| -> Result<bool> {
             match intent {
                 Intent::Play(ref entry) | Intent::RestorePlay(ref entry, _) => {
-                    display
-                        .as_mut()
-                        .unwrap()
-                        .launcher_busy(&mut controller, "正在准备游戏")?;
+                    let deadline = display.as_mut().unwrap().launcher_play(
+                        &mut controller,
+                        entry.key(),
+                        "正在准备游戏",
+                    )?;
                     if let Intent::RestorePlay(_, ref id) = intent {
                         controller.restore_network("launcher_exit", Some(id))?;
                     }
                     let prepared = recipes::prepare(entry.path())?;
+                    display.as_ref().unwrap().await_insertion(deadline);
                     drop(display.take());
                     single_player(prepared, entry.name(), None)?;
+                    controller.returning = Some(entry.key());
                 }
                 Intent::SavedPlay(entry, ticket) => {
                     let result = (|| -> Result<()> {
-                        display
-                            .as_mut()
-                            .unwrap()
-                            .launcher_busy(&mut controller, "正在载入存档")?;
+                        let deadline = display.as_mut().unwrap().launcher_play(
+                            &mut controller,
+                            entry.key(),
+                            "正在载入存档",
+                        )?;
                         crate::session::require_idle()?;
                         let prepared = recipes::prepare(entry.path())?;
+                        display.as_ref().unwrap().await_insertion(deadline);
                         drop(display.take());
                         single_player(prepared, entry.name(), Some(&ticket))
                     })();
+                    controller.returning = result.is_ok().then(|| entry.key());
                     crate::saves::launch::discard(&ticket);
                     controller
                         .saves
                         .returned(result.err().map(|e| e.to_string()));
                 }
-                Intent::Multiplayer(entry) => {
+                Intent::Multiplayer(entry, checkpoint) => {
                     let menu = display.as_mut().unwrap();
                     if Controller::retained() {
                         menu.run_network()?;
@@ -1074,12 +1116,26 @@ fn run_page(application: bool) -> Result<i32> {
                         }
                     }
                     menu.launcher_preparing_netplay(&mut controller)?;
-                    let context = entry.prepare()?;
-                    menu.run_with_fallback(
-                        Some(context.clone()),
-                        Some(crate::session::NativeBackend::shared(context)),
-                        false,
-                    )?;
+                    let saved = checkpoint.is_some();
+                    let result = (|| -> Result<()> {
+                        let mut context = entry.prepare()?;
+                        if let Some(key) = checkpoint {
+                            crate::saves::checkpoint::select_room(&mut context, &key)?;
+                        }
+                        menu.run_with_fallback(
+                            Some(context.clone()),
+                            Some(crate::session::NativeBackend::shared(context)),
+                            false,
+                        )?;
+                        Ok(())
+                    })();
+                    if saved {
+                        controller
+                            .saves
+                            .returned(result.err().map(|e| e.to_string()));
+                    } else {
+                        result?;
+                    }
                 }
                 Intent::Discovery => {
                     let menu = display.as_mut().unwrap();
@@ -1331,6 +1387,7 @@ mod menu_tests {
             wifi_return: MenuAction::OpenWifi,
             configuration: Default::default(),
             saves: Default::default(),
+            returning: None,
             resume: Default::default(),
             saves_from_configuration: false,
             management: Default::default(),
@@ -1416,6 +1473,7 @@ mod menu_tests {
                 wifi_return: MenuAction::OpenWifi,
                 configuration: Default::default(),
                 saves: Default::default(),
+                returning: None,
                 resume: Default::default(),
                 saves_from_configuration: false,
                 management: Default::default(),
@@ -1457,6 +1515,7 @@ mod menu_tests {
                 wifi_return: MenuAction::OpenWifi,
                 configuration: Default::default(),
                 saves: Default::default(),
+                returning: None,
                 resume: Default::default(),
                 saves_from_configuration: false,
                 management: Default::default(),

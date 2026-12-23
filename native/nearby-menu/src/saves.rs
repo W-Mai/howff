@@ -1,6 +1,17 @@
 use crate::details::Fact;
 use serde::{Deserialize, Serialize};
 
+/// Read-only artwork paired with a local save.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Photograph {
+    #[serde(default)]
+    pub kind: Kind,
+    pub size: (u32, u32),
+    pub path: String,
+    pub revision: Option<(u64, Option<std::time::SystemTime>)>,
+    pub time: String,
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Tab {
@@ -14,8 +25,8 @@ impl Tab {
     pub fn label(self) -> &'static str {
         match self {
             Self::States => "即时存档",
-            Self::Sram => "游戏进度",
-            Self::Session => "联机",
+            Self::Sram => "游戏内存档",
+            Self::Session => "联机存档",
             Self::Backups => "存档备份",
         }
     }
@@ -25,9 +36,12 @@ impl Tab {
         tabs[(index + step).rem_euclid(3) as usize]
     }
 }
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    Checkpoint,
+    Room,
+    #[default]
     State,
     Sram,
     Backup,
@@ -60,13 +74,19 @@ pub struct Record {
 impl Record {
     pub fn tab(&self) -> Tab {
         match self.kind {
-            Kind::State => Tab::States,
+            Kind::State | Kind::Checkpoint => Tab::States,
+            Kind::Room => Tab::Session,
             Kind::Sram => Tab::Sram,
             Kind::Backup if self.slot.is_none() => Tab::Sram,
             Kind::Backup => Tab::Backups,
         }
     }
     pub fn can(&self, operation: Operation) -> bool {
+        if matches!(self.kind, Kind::Checkpoint | Kind::Room) {
+            return operation == Operation::Load
+                && self.source == SourceMatch::Matched
+                && self.bytes > 0;
+        }
         match operation {
             Operation::Backup => self.kind != Kind::Backup,
             Operation::Delete => self.kind != Kind::Sram,

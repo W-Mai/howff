@@ -3,6 +3,7 @@ use mirui::anim::{Tween, TweenConfig, ease};
 use mirui::prelude::*;
 
 pub(super) const FULL: Fixed = Fixed::from_ratio(13, 16);
+pub(super) const STRIP_START: Fixed = Fixed::from_ratio(4, 5);
 const MINIATURE: Fixed = Fixed::from_ratio(36, 100);
 const SLIDE: TweenConfig = TweenConfig::new(540, &ease::IN_OUT_CUBIC);
 const MAX_ROOM_STEP_MS: u64 = 24;
@@ -40,6 +41,7 @@ pub(super) struct ActionAnchor(pub usize, pub ActionLayout);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ActionLayout {
+    Rack,
     Grid,
     Levels,
     Details,
@@ -65,10 +67,13 @@ struct Track {
 }
 impl Track {
     fn new(config: TweenConfig) -> Self {
+        Self::at(Fixed::ZERO, config)
+    }
+    fn at(target: Fixed, config: TweenConfig) -> Self {
         Self {
-            tween: Tween::preset(Fixed::ZERO, Fixed::ZERO, config),
+            tween: Tween::preset(target, target, config),
             at: 0,
-            target: Fixed::ZERO,
+            target,
         }
     }
     fn value(&self, now: u64) -> Fixed {
@@ -149,6 +154,11 @@ impl Deck {
         self.expansion == self.slide.target
     }
 
+    #[observe]
+    pub fn strip_bound(&self) -> bool {
+        self.layer == Layer::Catalog || self.expansion > Fixed::ZERO
+    }
+
     pub fn set_height(&mut self, height: Fixed) {
         self.height = height;
     }
@@ -163,9 +173,16 @@ impl Deck {
             Layer::Shelf
         };
         if view.launcher.enabled {
+            let catalog = view.launcher.tab == 1;
+            if !self.enabled && catalog {
+                // A restored catalog has no departing shelf. Its first action
+                // must start on the same geometry as the visible directory.
+                self.slide = Track::at(Fixed::ONE, SLIDE);
+                self.expansion = Fixed::ONE;
+            } else {
+                self.slide.set(catalog, self.slide_now, SLIDE);
+            }
             self.enabled = true;
-            self.slide
-                .set(view.launcher.tab == 1, self.slide_now, SLIDE);
         }
         let opening = view.return_to_launcher
             && view.current_game

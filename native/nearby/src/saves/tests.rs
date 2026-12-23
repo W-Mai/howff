@@ -214,3 +214,74 @@ fn copy_destinations_are_real_records_and_keep_source_and_other_slots_intact() {
     assert_eq!(fs::read(&state.path).unwrap(), b"state one");
     assert_eq!(fs::read(other).unwrap(), b"other slot");
 }
+
+#[test]
+fn slot_artwork_requires_a_solo_state_and_matches_the_browser_revision() {
+    let mut fixture = Fixture::new();
+    let record = fixture.find(Kind::State);
+    let path = Path::new(&record.path);
+    let photo = slot_photo(path).unwrap();
+    assert!(!photo.path.is_empty());
+    assert_eq!(photo.revision, record.thumbnail_revision);
+    assert_eq!(photo.size, record.thumbnail_size);
+    assert_eq!(photo.time, record.time_label);
+    fs::remove_file(path).unwrap();
+    assert!(slot_photo(path).is_none());
+    std::os::unix::fs::symlink(format!("{}/private.state", crate::session::BASE), path).unwrap();
+    assert!(slot_photo(path).is_none());
+}
+
+#[test]
+fn protection_is_bounded_separate_from_user_copies_and_tolerates_broken_metadata() {
+    let mut f = Fixture::new();
+    let p = f.find(Kind::Sram);
+    assert_eq!(
+        f.operate(&p, Operation::Start).unwrap(),
+        Some(launch::Intent::Sram)
+    );
+    let manual = f.store.capture(&p).unwrap();
+    for _ in 0..5 {
+        f.store.backup_progress().unwrap();
+    }
+    assert_eq!(
+        f.store
+            .scan()
+            .unwrap()
+            .records
+            .iter()
+            .filter(|r| r.kind == Kind::Backup)
+            .count(),
+        2
+    );
+    for i in 1..16 {
+        fs::write(&p.path, [i]).unwrap();
+        f.store.backup_progress().unwrap();
+    }
+    fs::write(f.store.root.join(format!("{}.json", "a".repeat(32))), b"{").unwrap();
+    let doc = f.store.scan().unwrap();
+    assert_eq!(
+        doc.records
+            .iter()
+            .filter(|r| r.kind == Kind::Backup)
+            .count(),
+        13
+    );
+    assert!(doc.records.iter().any(|r| r.key == manual));
+}
+
+#[test]
+fn recovery_rolls_back_the_image_with_the_new_slot() {
+    let mut f = Fixture::new();
+    let r = f.find(Kind::State);
+    let id = f.store.capture(&r).unwrap();
+    let target = PathBuf::from(&r.path);
+    let journal = Journal {
+        target: target.clone(),
+        before: None,
+        source: id,
+        slot: r.slot,
+    };
+    crate::system::write(&f.store.root.join("transaction.json"), &journal).unwrap();
+    f.store.recover().unwrap();
+    assert!(!target.exists() && !Path::new(&r.thumbnail).exists());
+}

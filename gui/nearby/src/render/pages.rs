@@ -13,7 +13,7 @@ use super::{
 };
 use crate::model::Page;
 use mirui::prelude::*;
-use mirui::ui::widgets::{Text, TextAlign::Start};
+use mirui::ui::widgets::TextAlign::Start;
 
 #[compose]
 pub(super) fn page(view: PageKey, state: model!(DisplayState), metrics: Metrics) -> Entity {
@@ -85,28 +85,28 @@ pub(super) fn page(view: PageKey, state: model!(DisplayState), metrics: Metrics)
                         ]
                     }
                     match view.page {
-                        Page :: Lobby => {
+                        Page::Lobby => {
                             lobby (state, metrics)
                         }
-                        Page :: Candidates => {
+                        Page::Candidates => {
                             game_rows (state, metrics)
                         }
-                        Page :: Choice | Page :: Mode => {
+                        Page::Choice | Page::Mode => {
                             choice (view, state, metrics)
                         }
-                        Page :: Host | Page :: Joined => {
+                        Page::Host | Page::Joined => {
                             room (state, metrics, view.page == Page::Host, view.network_only)
                         }
-                        Page :: Rooms => {
+                        Page::Rooms => {
                             rooms (state, metrics)
                         }
-                        Page :: Leaving => {
+                        Page::Leaving => {
                             leaving (state, metrics)
                         }
-                        Page :: Unavailable => {
+                        Page::Unavailable => {
                             unavailable (metrics)
                         }
-                        Page :: Games => {
+                        Page::Games => {
                             library (view.library, state, metrics)
                         }
                     }

@@ -6,15 +6,20 @@ pub(crate) struct Metadata {
     pub image: Option<PathBuf>,
 }
 
+pub(super) fn is_display_name(path: &std::path::Path, name: &str) -> bool {
+    let name = name.trim();
+    !name.is_empty()
+        && [path.file_name(), path.file_stem()]
+            .into_iter()
+            .flatten()
+            .all(|part| part != name)
+}
+
 /// Catalog entries without metadata carry the filename. An advertised title
 /// outranks that fallback, but never overrides a local display name.
 pub(crate) fn game_title(path: &std::path::Path, local: &str, advertised: &str) -> String {
     let local = local.trim();
-    let is_filename = [path.file_name(), path.file_stem()]
-        .into_iter()
-        .flatten()
-        .any(|part| part == local);
-    let title = if !local.is_empty() && !is_filename {
+    let title = if is_display_name(path, local) {
         local
     } else if !advertised.trim().is_empty() {
         advertised.trim()

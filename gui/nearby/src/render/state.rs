@@ -3,7 +3,7 @@ use super::{copy::*, selection, style::*};
 use crate::model::{Page, View};
 use TextField::{Headline, Next};
 use mirui::app::RendererFactory;
-use mirui::core::model::ModelList;
+use mirui::core::model::{ModelList, OwnedModel};
 use mirui::prelude::*;
 use mirui::surface::Surface;
 use mirui::ui::widgets::navigation::{PageDirection, PageTransition};
@@ -315,7 +315,7 @@ impl DisplayState {
                     &mut self.platform_preview.title,
                     view.entries
                         .get(view.selected)
-                        .map(|row| row.name.clone())
+                        .map(|row| super::consoles::caption(&row.icon, &row.name))
                         .unwrap_or_default(),
                     Changes::PLATFORM_TITLE,
                 );
@@ -333,8 +333,18 @@ impl DisplayState {
                 .iter()
                 .ne(view.artwork_neighbors.iter().take(2));
             let detail_changed = self.library.detail != view.library;
-            let kind_changed = self.library.detail.kind != view.library.kind;
-            if bind_rows && (binding_activated || entries_changed) {
+            let kind_changed = self.library.detail.kind != view.library.kind
+                || self.library.detail.shelf != view.library.shelf;
+            let rack = super::rack::enabled(view).then(|| super::rack::Index::from_view(view));
+            let renumber = rack.is_some_and(|index| {
+                let previous = super::rack::Index {
+                    cursor: self.library.selected,
+                    position: self.library.detail.position,
+                    total: self.library.detail.total.max(self.library.entries.len()),
+                };
+                previous.total != index.total || previous.number(0) != index.number(0)
+            });
+            if bind_rows && (binding_activated || entries_changed || kind_changed || renumber) {
                 if !entries_changed {
                     self.artwork_revision = self.artwork_revision.wrapping_add(1);
                 }
@@ -344,7 +354,17 @@ impl DisplayState {
                     .iter()
                     .take(limit)
                     .enumerate()
-                    .map(|(i, row)| Row::game(i, row))
+                    .map(|(i, row)| {
+                        if view.library.kind == crate::model::LibraryKind::Platforms {
+                            Row::platform_entry(i, row)
+                        } else {
+                            let mut item = Row::game(i, row);
+                            if let Some(index) = rack {
+                                item.rack_number = index.number(i);
+                            }
+                            item
+                        }
+                    })
                     .collect();
                 let reusable_slots = matches!(
                     (self.role, view.library.kind),
@@ -356,7 +376,14 @@ impl DisplayState {
                 if self.role == DisplayRole::Shelf
                     && view.library.kind == crate::model::LibraryKind::Favorites
                 {
-                    rows::reconcile_shelf(&mut self.entries, entries, self.row_revision, false);
+                    // The rack window slides one game at a time. Retain each moving
+                    // cartridge and its texture binding across position changes.
+                    if super::rack::enabled(view) {
+                        let origin = self.shelf.read(|shelf| shelf.rack_origin);
+                        rows::reconcile_rack(&mut self.entries, entries, self.row_revision, origin);
+                    } else {
+                        rows::reconcile_shelf(&mut self.entries, entries, self.row_revision, false);
+                    }
                 } else if view.page == Page::Games && reusable_slots {
                     rows::reconcile_slots(&mut self.entries, entries, self.row_revision);
                 } else {
@@ -382,6 +409,10 @@ impl DisplayState {
             if neighbors_changed {
                 self.library.artwork_neighbors =
                     view.artwork_neighbors.iter().take(2).cloned().collect();
+            }
+            if bind_rows && view.library.kind == crate::model::LibraryKind::Favorites {
+                self.shelf
+                    .read(|shelf| shelf.present_poses(&mut self.entries));
             }
             self.library.selected = view.selected;
             self.library.platforms = view.platforms;
@@ -455,6 +486,10 @@ impl DisplayState {
     #[cfg(any(target_os = "linux", test))]
     pub(super) fn response_target(&self) -> super::response::Target {
         super::response::Target::from_view(&self.view)
+    }
+
+    pub(super) fn displays(&self, view: &View) -> bool {
+        self.view == *view
     }
 
     #[cfg(test)]
@@ -614,6 +649,14 @@ impl DisplayState {
         )
     }
 
+    pub(super) fn selected_artwork(&self) -> String {
+        self.library
+            .entries
+            .get(self.library_selection())
+            .map(|row| row.artwork.clone())
+            .unwrap_or_default()
+    }
+
     pub(super) fn selected_game_key(&self) -> Option<String> {
         self.library
             .entries
@@ -675,6 +718,17 @@ impl DisplayState {
     }
 
     #[observe]
+    pub(super) fn favorite_controls(&self) -> Option<bool> {
+        let view = &self.view;
+        (view.launcher.enabled
+            && !view.busy
+            && view.status.is_empty()
+            && view.library.kind == crate::model::LibraryKind::Favorites
+            && !view.library.keyboard)
+            .then_some(!view.launcher.key.is_empty())
+    }
+
+    #[observe]
     pub(super) fn shows_netplay_hint(&self) -> bool {
         self.view.launcher.enabled
             && self.view.launcher.netplay
@@ -727,6 +781,13 @@ impl DisplayState {
         } else {
             self.motion.walker
         }
+    }
+
+    #[observe]
+    pub(super) fn looking(&self) -> bool {
+        self.scanning_rooms
+            || self.view.page == Page::Games
+                && self.library_kind() == crate::model::LibraryKind::Search
     }
 
     #[observe]
@@ -785,6 +846,8 @@ impl DisplayState {
             self.sleeve_pose = self.sleeve.pose();
         }
         self.shelf.tick(now, reflect);
+        self.shelf
+            .read(|shelf| shelf.present_poses(&mut self.entries));
         self.frame(now, theme);
         self.launcher.tick(now);
         Changes::NONE
@@ -800,6 +863,27 @@ impl DisplayState {
     #[observe]
     pub(super) fn can_switch_theme(&self) -> bool {
         self.view.can_switch_theme()
+    }
+
+    #[observe]
+    pub(super) fn focus_expansion(&self) -> (Fixed, Fixed) {
+        self.motion.expansion()
+    }
+
+    #[observe]
+    pub(super) fn cartridge_glint(&self) -> Option<Fixed> {
+        use super::motion::timing::{FOCUS_PULSE_MS, HOP_MS};
+        let age = self.motion.selection;
+        if self.view.page != Page::Games
+            || self.view.library.kind != crate::model::LibraryKind::Favorites
+            || !(FOCUS_PULSE_MS..FOCUS_PULSE_MS + HOP_MS).contains(&age)
+        {
+            return None;
+        }
+        Some(Fixed::from_ratio(
+            i32::from(age - FOCUS_PULSE_MS),
+            i32::from(HOP_MS),
+        ))
     }
 
     #[observe]
@@ -1106,6 +1190,10 @@ fn advance(
 ) {
     if let Some(clock) = clock {
         let now = clock.now_ns() / 1_000_000;
+        let settings = runtime.state.settings();
+        if settings.ripple().is_some() {
+            settings.sample(now);
+        }
         // The primary model owns the live gesture and shared actor even when
         // retained display layers are hidden or represented by a frozen image.
         runtime

@@ -10,6 +10,7 @@ bool howff_control_key(unsigned port, unsigned index, bool pressed);
 bool howff_control_hat(unsigned port, int horizontal, int vertical);
 uint64_t howff_control_buttons(unsigned port, uint64_t raw);
 bool howff_control_axes(unsigned port);
+bool howff_load_slot(const char *path, bool backup, bool autoload, int slot);
 void howff_control_state_loaded(const char *path, bool success);
 
 #endif

@@ -98,6 +98,7 @@ mod tests {
                 "/roms",
                 "/roms2",
                 "/opt/howff/saves/backups",
+                "/opt/howff/saves/checkpoints",
                 "/home/ark/.config/retroarch",
                 "/home/ark/.config/retroarch32",
             ]
@@ -114,6 +115,7 @@ mod tests {
                 "/roms",
                 "/roms2",
                 "/opt/howff/saves/backups",
+                "/opt/howff/saves/checkpoints",
                 "/home/ark/.config/retroarch",
                 "/home/ark/.config/retroarch32",
             ]

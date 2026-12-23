@@ -12,6 +12,15 @@ use super::{ArtworkKey, PREVIEW_HEIGHT, PREVIEW_WIDTH, source_key};
 use howff_platform::content::ArtworkKind;
 
 const PREFIX: &str = "nearby-artwork:";
+const PRINT_PREFIX: &str = "nearby-artwork-print:";
+
+pub(crate) fn print_token(token: String) -> String {
+    token
+        .strip_prefix(SAVE_PREFIX)
+        .map(|key| format!("{PRINT_PREFIX}{key}"))
+        .unwrap_or(token)
+}
+
 const SAVE_PREFIX: &str = "nearby-artwork-save-preview:";
 const FRONTEND_PREFIX: &str = "nearby-artwork-frontend-config:";
 const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
@@ -19,6 +28,11 @@ const MAX_DIMENSION: u32 = 4096;
 const MAX_DECODE_BYTES: u64 = 24 * 1024 * 1024;
 const WORK_QUEUE: usize = 4;
 static REVISION: AtomicU64 = AtomicU64::new(1);
+
+// An immutable upload may stay resident even after its original allocation is reused.
+pub(crate) fn cache_texture(texture: Texture<'static>) -> Texture<'static> {
+    texture.with_cache_revision(REVISION.fetch_add(1, Ordering::Relaxed))
+}
 
 pub(super) fn token(key: &ArtworkKey) -> String {
     token_for(ArtworkKind::Rom, key)
@@ -113,7 +127,7 @@ impl ArtworkDecoder {
     fn roots(&self, scope: Scope) -> Arc<[PathBuf]> {
         match scope {
             Scope::Default => self.default_roots.clone(),
-            Scope::SavePreview => self.save_preview_roots.clone(),
+            Scope::SavePreview | Scope::Print => self.save_preview_roots.clone(),
             Scope::FrontendConfig => self.frontend_config_roots.clone(),
         }
     }
@@ -189,6 +203,7 @@ impl DecodeState {
 enum Scope {
     Default,
     SavePreview,
+    Print,
     FrontendConfig,
 }
 
@@ -196,6 +211,8 @@ fn key(cx: &LoadContext<'_>) -> Result<(Scope, ArtworkKey), LoadError> {
     let token = cx.token();
     let (scope, encoded) = if let Some(value) = token.strip_prefix(PREFIX) {
         (Scope::Default, value)
+    } else if let Some(value) = token.strip_prefix(PRINT_PREFIX) {
+        (Scope::Print, value)
     } else if let Some(value) = token.strip_prefix(SAVE_PREFIX) {
         (Scope::SavePreview, value)
     } else if let Some(value) = token.strip_prefix(FRONTEND_PREFIX) {
@@ -250,7 +267,31 @@ fn open(key: ArtworkKey, roots: &[PathBuf]) -> Result<OpenedImage, LoadError> {
     Ok(OpenedImage { file, key, meta })
 }
 
-fn decode(mut opened: OpenedImage) -> Result<Pixels, LoadError> {
+// Develop only the caption area on the image worker. A distinct texture key
+// keeps the original capture sharp in the launcher and confirmation sheets.
+fn develop(frame: &mut image::RgbaImage) {
+    use image::imageops::{self, FilterType};
+    let (w, h) = frame.dimensions();
+    let top = h / 2;
+    let band = imageops::crop_imm(frame, 0, top, w, h - top);
+    let small = imageops::resize(
+        &*band,
+        (w / 5).max(1),
+        ((h - top) / 5).max(1),
+        FilterType::Triangle,
+    );
+    let soft = imageops::blur(&small, 1.5);
+    for (x, y, pixel) in frame.enumerate_pixels_mut().filter(|(_, y, _)| *y >= top) {
+        let amount = ((y - top) * 255 / (h - top)).min(255);
+        let blurred = soft.get_pixel(x * soft.width() / w, (y - top) * soft.height() / (h - top));
+        for c in 0..3 {
+            pixel[c] = ((u32::from(pixel[c]) * (255 - amount) + u32::from(blurred[c]) * amount)
+                / 255) as u8;
+        }
+    }
+}
+
+fn decode(mut opened: OpenedImage, scope: Scope) -> Result<Pixels, LoadError> {
     opened
         .file
         .seek(SeekFrom::Start(0))
@@ -263,13 +304,25 @@ fn decode(mut opened: OpenedImage) -> Result<Pixels, LoadError> {
     limits.max_image_height = Some(MAX_DIMENSION);
     limits.max_alloc = Some(MAX_DECODE_BYTES);
     reader.limits(limits);
-    let pixels = reader
+    let mut pixels = reader
         .decode()
         .map_err(|_| LoadError::Failed("artwork decode failed"))?
         .thumbnail(PREVIEW_WIDTH, PREVIEW_HEIGHT)
         .to_rgba8();
+    // A frontend can capture the black exit frame. Leave the original
+    // file untouched and let the cover underneath remain visible.
+    if matches!(scope, Scope::SavePreview | Scope::Print)
+        && pixels
+            .pixels()
+            .all(|p| p[3] == 0 || (p[0] == 0 && p[1] == 0 && p[2] == 0))
+    {
+        return Err(LoadError::Failed("blank save preview"));
+    }
     if source_key(opened.key.0.clone()) != opened.key {
         return Err(LoadError::Failed("artwork source changed"));
+    }
+    if matches!(scope, Scope::Print) {
+        develop(&mut pixels);
     }
     Ok(Pixels {
         width: pixels.width() as u16,
@@ -286,6 +339,7 @@ impl Loader<Texture<'static>> for ArtworkDecoder {
             LoadInput::Token(token)
                 if token.starts_with(PREFIX)
                     || token.starts_with(SAVE_PREFIX)
+                    || token.starts_with(PRINT_PREFIX)
                     || token.starts_with(FRONTEND_PREFIX) =>
             {
                 FormatMatch::Match
@@ -304,7 +358,9 @@ impl Loader<Texture<'static>> for ArtworkDecoder {
                 let (scope, key) = key(cx)?;
                 let roots = self.roots(scope);
                 self.submit(state, move || {
-                    open(key, &roots).and_then(decode).map(Output::Pixels)
+                    open(key, &roots)
+                        .and_then(|opened| decode(opened, scope))
+                        .map(Output::Pixels)
                 })?;
                 state.decoding = true;
             } else {
@@ -313,24 +369,22 @@ impl Loader<Texture<'static>> for ArtworkDecoder {
                 }
                 let opened = state.opened.take().expect("probed artwork source");
                 state.completion = None;
-                self.submit(state, move || decode(opened).map(Output::Pixels))?;
+                let (scope, _) = key(cx)?;
+                self.submit(state, move || decode(opened, scope).map(Output::Pixels))?;
                 state.decoding = true;
             }
         }
         match core::task::ready!(state.poll(self, cx))? {
-            Output::Pixels(pixels) => {
-                let revision = REVISION.fetch_add(1, Ordering::Relaxed);
-                Poll::Ready(
-                    Texture::from_vec(
-                        pixels.bytes,
-                        pixels.width,
-                        pixels.height,
-                        ColorFormat::RGBA8888,
-                    )
-                    .map(|texture| texture.with_cache_revision(revision))
-                    .map_err(|_| LoadError::Failed("artwork texture invalid")),
+            Output::Pixels(pixels) => Poll::Ready(
+                Texture::from_vec(
+                    pixels.bytes,
+                    pixels.width,
+                    pixels.height,
+                    ColorFormat::RGBA8888,
                 )
-            }
+                .map(cache_texture)
+                .map_err(|_| LoadError::Failed("artwork texture invalid")),
+            ),
             Output::Opened(_) => {
                 Poll::Ready(Err(LoadError::Failed("unexpected artwork completion")))
             }
@@ -437,6 +491,19 @@ mod tests {
         assert!(token(&key).starts_with(PREFIX));
         assert!(token_for(ArtworkKind::SavePreview, &key).starts_with(SAVE_PREFIX));
         assert!(token_for(ArtworkKind::FrontendConfig, &key).starts_with(FRONTEND_PREFIX));
+    }
+
+    #[test]
+    fn black_exit_frames_never_replace_artwork_or_change_the_source() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("exit.png");
+        image::RgbaImage::from_pixel(40, 30, image::Rgba([0, 0, 0, 255]))
+            .save(&path)
+            .unwrap();
+        let key = source_key(path.to_string_lossy().into_owned());
+        let read = || open(key.clone(), std::slice::from_ref(&fixture.0)).unwrap();
+        assert!(decode(read(), Scope::SavePreview).is_err());
+        assert!(decode(read(), Scope::Default).is_ok());
     }
 
     #[test]

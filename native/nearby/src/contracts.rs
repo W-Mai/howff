@@ -51,6 +51,7 @@ fn launch_authority_requires_the_observed_radio_and_room_token() {
 
 pub(crate) fn context() -> crate::context::Context {
     crate::context::Context {
+        room_checkpoint: None,
         frontend: "retroarch".into(),
         frontend_path: "/opt/retroarch/bin/retroarch".into(),
         frontend_sha256: "c".repeat(64),

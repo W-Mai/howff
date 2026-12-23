@@ -137,7 +137,7 @@ mod tests {
             target: "aarch64-unknown-linux-musl".into(),
             host_api: HOST_API,
             plugin_api: PLUGIN_API,
-            mirui_abi: "mirui-0.56.0".into(),
+            mirui_abi: "mirui-0.63.0".into(),
             capabilities: vec!["paths".into(), "launch".into()],
             payload_sha256: "a".repeat(64),
             signature: "signed-payload".into(),
@@ -149,7 +149,7 @@ mod tests {
             target: "aarch64-unknown-linux-musl",
             host_api: HOST_API,
             plugin_api: PLUGIN_API,
-            mirui_abi: "mirui-0.56.0",
+            mirui_abi: "mirui-0.63.0",
         }
     }
 
@@ -199,7 +199,7 @@ mod tests {
             "target": "aarch64-unknown-linux-musl",
             "host_api": 1,
             "plugin_api": 1,
-            "mirui_abi": "mirui-0.56.0",
+            "mirui_abi": "mirui-0.63.0",
             "capabilities": [],
             "payload_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "signature": "signed",

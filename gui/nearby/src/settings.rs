@@ -56,6 +56,9 @@ pub struct Settings {
     #[observe]
     pub sound: SoundPreferences,
     pending: Option<Change>,
+    sweep: Option<(Option<u64>, mirui::anim::Tween)>,
+    #[observe]
+    pub ripple: Option<(Point, i32)>,
 }
 
 #[model]
@@ -70,6 +73,35 @@ impl Settings {
     pub fn cycle_theme(&mut self) {
         self.palette = self.palette.next();
         self.pending = Some(Change::Theme(self.palette));
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub fn spread(&mut self, origin: Point) {
+        use mirui::anim::{Tween, TweenConfig, ease};
+        self.sweep = Some((
+            None,
+            Tween::preset(
+                Fixed::ZERO,
+                Fixed::from_int(64),
+                TweenConfig::new(490, &ease::OUT_CUBIC),
+            ),
+        ));
+        self.ripple = Some((origin, 0));
+    }
+
+    pub fn sample(&mut self, now: u64) {
+        if let Some((start, motion)) = &mut self.sweep
+            && let Some((origin, _)) = self.ripple
+        {
+            let age = now.saturating_sub(*start.get_or_insert(now));
+            if age >= u64::from(motion.duration_ms) {
+                self.sweep = None;
+                self.ripple = None;
+            } else {
+                motion.tick(age as u16);
+                self.ripple = Some((origin, motion.value().round().to_int()));
+            }
+        }
     }
 
     pub fn set_sound(&mut self, sound: SoundPreferences) {

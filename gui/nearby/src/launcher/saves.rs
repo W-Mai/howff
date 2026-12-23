@@ -1,10 +1,45 @@
 use super::confirmation::{Copy as DialogCopy, Kind as DialogKind, Snapshot};
 use crate::model::Action;
+use crate::render::motion::timing::{SMOOTH, SNAPPY};
 use howff_menu::details::Fact;
 use howff_menu::input::{Generation, Sourced};
 use howff_menu::saves::{Kind, Operation, Record, Request, SourceMatch, Tab, View};
-use mirui::anim::{SMOOTH, SNAPPY, Spring, Tween, TweenConfig, ease};
+use mirui::anim::{Spring, Tween, TweenConfig, ease};
 use mirui::prelude::*;
+
+#[model]
+#[derive(Default)]
+pub struct Film {
+    #[observe]
+    pub area: Option<LayoutSize>,
+}
+#[model]
+impl Film {
+    pub fn resize(&mut self, area: LayoutSize) {
+        self.area = Some(area);
+    }
+}
+impl Default for FilmOwned {
+    fn default() -> Self {
+        Film::default().into()
+    }
+}
+impl FilmHandle {
+    pub fn crop(&self, size: (u32, u32)) -> Rect {
+        let Some(area) = self.area() else {
+            return Rect::new(Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO);
+        };
+        let ratio = Fixed::from_ratio(size.0.max(1) as i32, size.1.max(1) as i32);
+        let width = area.width.max(area.height * ratio);
+        let height = width / ratio;
+        Rect::new(
+            (area.width - width) / 2,
+            (area.height - height) / 2,
+            width,
+            height,
+        )
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -46,6 +81,7 @@ struct Transfer {
 pub struct Manager {
     input_generation: Generation,
     view: Option<View>,
+    // View changes invalidate records. Navigation has independent Model observations.
     #[observe]
     revision: u64,
     #[observe]
@@ -68,7 +104,11 @@ pub struct Manager {
     #[observe]
     pub tab_marker: Fixed,
     #[observe]
-    pub preview_progress: Fixed,
+    pub playhead: Fixed,
+    #[observe]
+    strip_center: usize,
+    #[observe]
+    pub strip_width: Fixed,
     tab_motion: Spring,
     preview_motion: Spring,
     #[observe]
@@ -79,8 +119,11 @@ pub struct Manager {
     pub span_start: Fixed,
     #[observe]
     pub span_end: Fixed,
-    #[observe]
-    pub preview_size: LayoutSize,
+    pub film: model!(owned Film),
+    pub second: model!(owned Film),
+    pub third: model!(owned Film),
+    pub fourth: model!(owned Film),
+    pub fifth: model!(owned Film),
     #[observe]
     pub reading_offset: Fixed,
     #[observe]
@@ -123,17 +166,20 @@ impl Default for Manager {
             selected: 0,
             age: 0,
             tab_marker: Fixed::ZERO,
-            preview_progress: Fixed::ONE,
+            playhead: Fixed::ZERO,
+            strip_center: 0,
+            strip_width: Fixed::ZERO,
             tab_motion: Spring::preset(Fixed::ZERO, Fixed::ZERO, SNAPPY),
-            preview_motion: Spring::preset(Fixed::ONE, Fixed::ONE, SMOOTH),
+            preview_motion: Spring::preset(Fixed::ZERO, Fixed::ZERO, SMOOTH),
             rows: 3,
             modal_rows: 3,
             span_start: Fixed::ZERO,
             span_end: Fixed::ONE,
-            preview_size: LayoutSize {
-                width: Fixed::ZERO,
-                height: Fixed::ZERO,
-            },
+            film: Film::default().into(),
+            second: Film::default().into(),
+            third: Film::default().into(),
+            fourth: Film::default().into(),
+            fifth: Film::default().into(),
             reading_offset: Fixed::ZERO,
             fact_layout_revision: 0,
             fact_measurements: std::array::from_fn(|_| Vec::new()),
@@ -416,7 +462,7 @@ impl Manager {
             }
             return;
         }
-        let reading_page = self.tab == Tab::Session || self.page == Page::Location;
+        let reading_page = self.session_info() || self.page == Page::Location;
         let scroll = if reading_page {
             matches!(action, Action::Up | Action::Down)
         } else {
@@ -431,7 +477,9 @@ impl Manager {
         }
         match action {
             Action::Back => self.back(),
-            Action::Refresh if self.page == Page::Browse && self.record().is_some() => {
+            Action::Refresh
+                if self.page == Page::Browse && !self.session_info() && self.record().is_some() =>
+            {
                 self.remember();
                 self.page = Page::Options;
                 self.selected = 0;
@@ -439,15 +487,23 @@ impl Manager {
             Action::Left | Action::Right | Action::PageUp | Action::PageDown
                 if self.page == Page::Browse =>
             {
-                self.tab = self
-                    .tab
-                    .cycle(if matches!(action, Action::Left | Action::PageUp) {
-                        -1
+                let previous = matches!(action, Action::Left | Action::PageUp);
+                let horizontal = matches!(action, Action::Left | Action::Right);
+                let step = if previous { -1 } else { 1 };
+                if horizontal
+                    && let Some(index) = self.selected.checked_add_signed(step)
+                    && index < self.count()
+                {
+                    self.selected = index;
+                } else {
+                    self.tab = self.tab.cycle(if previous { -1 } else { 1 });
+                    self.selected = if action == Action::Left {
+                        self.count().saturating_sub(1)
                     } else {
-                        1
-                    });
-                self.selected = 0;
-                self.chosen.clear();
+                        0
+                    };
+                    self.chosen.clear();
+                }
             }
             Action::Up | Action::Down | Action::Left | Action::Right
                 if self.page != Page::Browse || matches!(action, Action::Up | Action::Down) =>
@@ -462,22 +518,26 @@ impl Manager {
                     as usize;
             }
             Action::Confirm => match self.page {
-                Page::Browse if self.tab == Tab::Session => {}
+                Page::Browse if self.session_info() => {}
                 Page::Browse => {
                     if let Some(record) = self.record() {
                         let operation = match record.kind {
-                            Kind::State => Operation::Load,
+                            Kind::State | Kind::Checkpoint | Kind::Room => Operation::Load,
                             Kind::Backup => Operation::Restore,
                             Kind::Sram => Operation::Start,
                         };
                         if record.can(operation) {
                             self.remember();
                             if operation == Operation::Start {
-                                self.start();
+                                self.do_operation(operation);
                             } else {
                                 self.page = Page::Confirm(operation);
                                 self.selected = usize::from(operation == Operation::Delete);
                             }
+                        } else {
+                            self.remember();
+                            self.page = Page::Options;
+                            self.selected = 0;
                         }
                     } else {
                         self.start();
@@ -536,23 +596,32 @@ impl Manager {
             && (previous.1 != self.tab || previous.2 != self.selected)
         {
             self.changed_at = self.now;
-            self.preview_motion = Spring::preset(Fixed::ZERO, Fixed::ONE, SMOOTH);
-            self.preview_progress = Fixed::ZERO;
+            let target = Fixed::from_int(self.selected as i32);
+            if previous.1 != self.tab {
+                let side = if matches!(action, Action::Right | Action::PageDown) {
+                    -1
+                } else {
+                    1
+                };
+                self.playhead = target + Fixed::from_ratio(side, 2);
+                self.preview_motion = Spring::preset(self.playhead, target, SMOOTH);
+            } else {
+                self.preview_motion.retarget(target, None);
+            }
         }
-        self.revision += 1;
     }
     pub fn reading_bounds(&mut self, max_y: Fixed) {
         self.reading_limit = max_y.max(Fixed::ZERO);
         self.reading_offset = self.reading_offset.clamp(Fixed::ZERO, self.reading_limit);
+    }
+    pub fn resize_strip(&mut self, width: Fixed) {
+        self.strip_width = width;
     }
     pub fn viewport(&mut self, height: Fixed, extent: i32) {
         self.rows = ((height.to_int() / extent.max(1)).max(1) as usize).min(8);
     }
     pub fn modal_viewport(&mut self, height: Fixed, extent: i32) {
         self.modal_rows = ((height.to_int() / extent.max(1)).max(1) as usize).min(8);
-    }
-    pub fn resize_preview(&mut self, size: LayoutSize) {
-        self.preview_size = size;
     }
     fn end_transfer(&mut self) {
         if self.transfer.take().is_some() {
@@ -586,10 +655,17 @@ impl Manager {
                 .value()
                 .clamp(Fixed::ZERO, Fixed::from_int(2));
         }
+        if self.page == Page::Browse
+            && self.preview_motion.target != Fixed::from_int(self.selected as i32)
+        {
+            self.playhead = Fixed::from_int(self.selected as i32);
+            self.preview_motion = Spring::preset(self.playhead, self.playhead, SMOOTH);
+        }
         if !self.preview_motion.is_settled() {
             self.preview_motion.tick(dt);
-            self.preview_progress = self.preview_motion.value().clamp(Fixed::ZERO, Fixed::ONE);
+            self.playhead = self.preview_motion.value();
         }
+        self.strip_center = self.playhead.round().to_int().max(0) as usize;
         if let Some(flight) = self.transfer.as_mut() {
             let since = *flight.since.get_or_insert(now);
             let elapsed = now.saturating_sub(since);
@@ -606,6 +682,18 @@ impl Manager {
         }
     }
     #[observe]
+    pub fn session_info(&self) -> bool {
+        let _ = self.revision;
+        self.tab == Tab::Session
+            && (self.records().next().is_none()
+                || self
+                    .view
+                    .as_ref()
+                    .and_then(|v| v.document.as_ref())
+                    .is_some_and(|d| d.room_active))
+    }
+
+    #[observe]
     pub fn count(&self) -> usize {
         let _ = self.revision;
         self.count_for(self.page)
@@ -613,7 +701,7 @@ impl Manager {
     fn count_for(&self, page: Page) -> usize {
         match page {
             Page::Browse => {
-                if self.tab == Tab::Session {
+                if self.session_info() {
                     0
                 } else {
                     self.records().count().max(1)
@@ -699,6 +787,9 @@ impl Manager {
                                 "恢复并启动"
                             }
                         }
+                        Operation::Load if self.record().is_some_and(|r| r.kind == Kind::Room) => {
+                            "创建房间"
+                        }
                         Operation::Fresh => "从头开始",
                         _ => {
                             if self
@@ -759,6 +850,9 @@ impl Manager {
                 display.time.clear();
                 ("从头开始", "本次从标题画面开始，自动存档保留。".into())
             }
+            Page::Confirm(Operation::Load) if record.is_some_and(|r| r.kind == Kind::Room) => {
+                ("从联机存档继续", "创建房间后，好友将同步这份进度。".into())
+            }
             Page::Confirm(_) => {
                 if record.is_some_and(|record| record.source == SourceMatch::Unrecorded)
                     && let Some(name) = document.and_then(|doc| doc.core.split_whitespace().next())
@@ -806,8 +900,12 @@ impl Manager {
                         } else {
                             v.notice.clone()
                         }
-                    } else if self.page == Page::Failure {
-                        v.error.clone()
+                    } else if self
+                        .records()
+                        .nth(self.list_selection())
+                        .is_some_and(|r| r.source == SourceMatch::Conflict)
+                    {
+                        "核心不匹配，无法载入".into()
                     } else {
                         v.notice.clone()
                     }
@@ -815,37 +913,16 @@ impl Manager {
                 .unwrap_or_default()
         }
     }
-    fn snapshot_image(&self) -> String {
-        {
-            self.record()
-                .map(|r| {
-                    crate::render::save_image_source(r.thumbnail.clone(), r.thumbnail_revision)
-                })
-                .unwrap_or_default()
-        }
-    }
-    fn snapshot_preview_time(&self) -> String {
-        self.record()
-            .map(|record| record.time_label.clone())
+    fn snapshot_photo(&self, index: usize) -> (String, (u32, u32)) {
+        self.records()
+            .nth(index)
+            .map(|r| {
+                (
+                    crate::render::save_image_source(r.thumbnail.clone(), r.thumbnail_revision),
+                    r.thumbnail_size,
+                )
+            })
             .unwrap_or_default()
-    }
-    fn snapshot_image_extent(&self) -> LayoutSize {
-        {
-            let aspect = self
-                .record()
-                .map(|r| r.thumbnail_size)
-                .filter(|s| s.0 > 0 && s.1 > 0)
-                .map(|s| Fixed::from_ratio(s.0 as i32, s.1 as i32))
-                .unwrap_or(Fixed::ONE);
-            let width = self
-                .preview_size
-                .width
-                .max(self.preview_size.height * aspect);
-            LayoutSize {
-                width,
-                height: width / aspect,
-            }
-        }
     }
     fn snapshot_facts(&self) -> Vec<Fact> {
         self.facts_for_page(self.page)
@@ -853,7 +930,7 @@ impl Manager {
     fn facts_for_page(&self, page: Page) -> Vec<Fact> {
         {
             let d = self.view.as_ref().and_then(|v| v.document.as_ref());
-            if self.tab == Tab::Session {
+            if self.session_info() {
                 return d.map(|d| d.session.clone()).unwrap_or_default();
             }
             let Some(r) = self.record() else {
@@ -877,13 +954,14 @@ impl Manager {
                     },
                 ),
             ];
-            if r.source == SourceMatch::Unrecorded {
+            if r.source != SourceMatch::Matched {
                 facts.push(Fact::new(
                     "当前核心",
                     d.map(|d| d.core.as_str()).unwrap_or_default(),
                 ));
             }
-            if matches!(page, Page::Confirm(Operation::Load | Operation::Restore))
+            if r.kind != Kind::Room
+                && matches!(page, Page::Confirm(Operation::Load | Operation::Restore))
                 || page == Page::Confirm(Operation::Delete) && r.kind != Kind::Backup
             {
                 facts.push(Fact::new(
@@ -908,6 +986,8 @@ impl ManagerHandle {
     pub fn dialog_row(&self, index: usize) -> String {
         self.revision();
         self.dialog_page();
+        self.tab();
+        self.list_selection();
         self.snapshot_dialog_row(index)
     }
     pub fn heading(&self) -> String {
@@ -948,32 +1028,34 @@ impl ManagerHandle {
     pub fn row(&self, index: usize) -> (String, String) {
         self.revision();
         self.tab();
+        self.page();
+        self.list_selection();
         self.snapshot_row(index)
     }
     pub fn status(&self) -> String {
         self.revision();
+        self.list_selection();
+        self.tab();
         self.snapshot_status()
     }
-    pub fn image(&self) -> String {
-        self.revision();
-        self.selected();
-        self.tab();
-        self.snapshot_image()
-    }
-    pub fn image_extent(&self) -> LayoutSize {
-        self.revision();
-        self.selected();
-        self.tab();
-        self.preview_size();
-        self.snapshot_image_extent()
-    }
-    pub fn preview_time(&self) -> String {
+    pub fn photo(&self, index: usize) -> (String, (u32, u32)) {
         self.revision();
         self.tab();
-        self.selected();
-        self.page();
-        self.snapshot_preview_time()
+        self.snapshot_photo(index)
     }
+
+    pub fn strip(&self) -> std::ops::Range<usize> {
+        let center = self.strip_center();
+        center.saturating_sub(2)..(center + 3).min(self.list_count())
+    }
+
+    pub fn print_pose(&self, index: usize) -> mirui::types::Transform {
+        print_pose(
+            Fixed::from_int(index as i32) - self.playhead(),
+            self.strip_width(),
+        )
+    }
+
     pub fn fact_height(&self, context: FactContext, index: usize) -> Fixed {
         self.fact_layout_revision();
         self.revision();
@@ -1019,6 +1101,27 @@ impl Manager {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[test]
+    fn browse_traverses_cards_before_sections_and_retargets_in_flight() {
+        let mut m = Manager::default();
+        m.sync(Some(&fixture()));
+        m.tick(1);
+        m.input(Action::Right);
+        m.tick(31);
+        assert_eq!(m.selected, 1);
+        let halfway = m.playhead;
+        assert!(halfway > Fixed::ZERO && halfway < Fixed::ONE);
+        m.input(Action::Left);
+        assert_eq!(m.playhead, halfway);
+        m.input(Action::PageDown);
+        assert_ne!(m.tab, Tab::States);
+        m.input(Action::Left);
+        assert_eq!(m.tab, Tab::States);
+        assert_eq!(m.selected, 11);
+        m.input(Action::Right);
+        assert_ne!(m.tab, Tab::States);
+    }
+
     pub fn fixture() -> View {
         let records = (0..12)
             .map(|i| Record {
@@ -1137,6 +1240,40 @@ pub(crate) mod tests {
 #[cfg(test)]
 mod reading_tests {
     use super::*;
+    #[test]
+    fn room_history_can_only_start_an_idle_host_and_preserves_the_selected_generation() {
+        for active in [true, false] {
+            let mut view = super::tests::fixture();
+            let document = view.document.as_mut().unwrap();
+            document.room_active = active;
+            for record in document.records.iter_mut().take(2) {
+                record.kind = Kind::Room;
+                record.source = SourceMatch::Matched;
+                record.slot = None;
+            }
+            let mut model = Manager::default();
+            model.sync(Some(&view));
+            model.input(Action::PageUp);
+            assert_eq!(model.session_info(), active);
+            model.input(Action::Down);
+            if active {
+                model.input(Action::Refresh);
+                model.input(Action::Confirm);
+                assert_eq!(model.page, Page::Browse);
+                assert!(model.take_request().is_none());
+            } else {
+                model.input(Action::Confirm);
+                assert_eq!(model.page, Page::Confirm(Operation::Load));
+                model.input(Action::Back);
+                assert_eq!(model.selected, 1);
+                model.input(Action::Confirm);
+                model.input(Action::Confirm);
+                assert!(
+                    matches!(model.take_request(), Some(Request::Manage {tab: Tab::Session, key, operation: Operation::Load, ..}) if key=="state1")
+                );
+            }
+        }
+    }
     #[test]
     fn read_only_session_scroll_is_bounded_and_never_emits_a_file_action() {
         let mut view = super::tests::fixture();
@@ -1321,4 +1458,13 @@ mod copy_tests {
         m.sync(Some(&v));
         assert!(!m.delivered && m.copying.is_none());
     }
+}
+
+pub(crate) fn print_pose(delta: Fixed, width: Fixed) -> mirui::types::Transform {
+    use mirui::types::Transform;
+    let edge = delta.clamp(-Fixed::ONE, Fixed::ONE);
+    let scale = Fixed::ONE - edge.abs() / 5;
+    Transform::translate(delta * width * 51 / 100, edge.abs() * 6)
+        .compose(&Transform::rotate_deg(edge * 4))
+        .compose(&Transform::scale(scale, scale))
 }

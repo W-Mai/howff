@@ -2,8 +2,10 @@ use mirui::prelude::*;
 pub(super) const FONT_PAINT: mirui::ui::dirty::PaintInflate =
     mirui::ui::dirty::PaintInflate::uniform(Fixed::ONE);
 
-pub(super) const FONT: FontToken = FontToken::Custom("nearby_menu");
-pub(super) const TITLE_FONT: FontToken = FontToken::Custom("nearby_title");
+pub(super) const FONT_KEY: &str = "nearby_menu";
+pub(super) const TITLE_FONT_KEY: &str = "nearby_title";
+pub(super) const FONT: FontToken = FontToken::custom(FONT_KEY);
+pub(super) const TITLE_FONT: FontToken = FontToken::custom(TITLE_FONT_KEY);
 pub(super) const TITLE_SIZE: u16 = 24;
 pub(super) const BODY_SIZE: u16 = 12;
 pub(super) const ROW_LEADING: i32 = 2;
@@ -25,35 +27,36 @@ pub(super) const FOREGROUND: ColorToken = ColorToken::OnSurface;
 pub(super) const ACCENT: ColorToken = ColorToken::Primary;
 pub(super) const ON_ACCENT: ColorToken = ColorToken::OnPrimary;
 pub(super) const PANEL: ColorToken = ColorToken::SurfaceVariant;
-pub(super) const DIALOG_SURFACE: ColorToken = ColorToken::Custom("dialog-surface");
-pub(super) const DIALOG_SHADOW: ColorToken = ColorToken::Custom("dialog-shadow");
+pub(super) const DIALOG_SURFACE: ColorToken = ColorToken::custom("dialog-surface");
+pub(super) const DIALOG_SHADOW: ColorToken = ColorToken::custom("dialog-shadow");
 pub(super) const SECONDARY: ColorToken = ColorToken::OnSurfaceVariant;
 pub(super) const DISABLED: ColorToken = SECONDARY;
 pub(super) const DIVIDER: ColorToken = ColorToken::Outline;
-pub(super) const ACCENT_DIM: ColorToken = ColorToken::Custom("sky");
-pub(super) const WARNING: ColorToken = ColorToken::Custom("gold");
+pub(super) const ACCENT_DIM: ColorToken = ColorToken::custom("sky");
+pub(super) const WARNING: ColorToken = ColorToken::custom("gold");
 pub(super) const WARNING_PANEL: ColorToken = PANEL;
-pub(super) const CLAY: ColorToken = ColorToken::Custom("clay");
-pub(super) const SKY: ColorToken = ColorToken::Custom("sky");
-pub(super) const HILL: ColorToken = ColorToken::Custom("hill");
-pub(super) const DEEP: ColorToken = ColorToken::Custom("deep");
-pub(super) const CARTRIDGE_TRIM: ColorToken = ColorToken::Custom("cartridge-trim");
-pub(super) const CARTRIDGE_BODY: ColorToken = ColorToken::Custom("cartridge-body");
-pub(super) const CARTRIDGE_RIM: ColorToken = ColorToken::Custom("cartridge-rim");
-pub(super) const CARTRIDGE_RECESS: ColorToken = ColorToken::Custom("cartridge-recess");
-pub(super) const CARTRIDGE_TRAY: ColorToken = ColorToken::Custom("cartridge-tray");
-pub(super) const CARTRIDGE_SHADOW: ColorToken = ColorToken::Custom("cartridge-shadow");
-pub(super) const CARTRIDGE_PENUMBRA: ColorToken = ColorToken::Custom("cartridge-penumbra");
-pub(super) const CARTRIDGE_PAPER: Color = Color::rgb(231, 218, 184);
+pub(super) const CLAY: ColorToken = ColorToken::custom("clay");
+pub(super) const SKY: ColorToken = ColorToken::custom("sky");
+pub(super) const HILL: ColorToken = ColorToken::custom("hill");
+pub(super) const DEEP: ColorToken = ColorToken::custom("deep");
+pub(super) const CARTRIDGE_TRIM: ColorToken = ColorToken::custom("cartridge-trim");
+pub(super) const CARTRIDGE_BODY: ColorToken = ColorToken::custom("cartridge-body");
+pub(super) const CARTRIDGE_RIM: ColorToken = ColorToken::custom("cartridge-rim");
+pub(super) const CARTRIDGE_RECESS: ColorToken = ColorToken::custom("cartridge-recess");
+pub(super) const TICKET: ColorToken = ColorToken::custom("ticket");
+pub(super) const TICKET_TEXT: ColorToken = ColorToken::custom("ticket-text");
+pub(super) const CARTRIDGE_SHADOW: ColorToken = ColorToken::custom("cartridge-shadow");
+pub(super) const CARTRIDGE_PENUMBRA: ColorToken = ColorToken::custom("cartridge-penumbra");
+pub(super) const CARTRIDGE_PAPER: Color = Color::rgb(255, 241, 215);
 pub(super) const CARTRIDGE_BRASS: Color = Color::rgb(202, 157, 79);
 pub(super) const CARTRIDGE_REFLECTION: Color = Color::rgb(255, 227, 161);
 pub(super) const CARTRIDGE_INK: Color = Color::rgb(39, 38, 34);
-pub(super) const SHELL: ColorToken = ColorToken::Custom("shell");
-pub(super) const SHELL_EDGE: ColorToken = ColorToken::Custom("shell-edge");
-pub(super) const SHELL_FACE: ColorToken = ColorToken::Custom("shell-face");
-pub(super) const SHELL_TEXT: ColorToken = ColorToken::Custom("shell-text");
-pub(super) const HEADER_TEXT: ColorToken = ColorToken::Custom("header-text");
-pub(super) const HEADER_DETAIL: ColorToken = ColorToken::Custom("header-detail");
+pub(super) const SHELL: ColorToken = ColorToken::custom("shell");
+pub(super) const SHELL_EDGE: ColorToken = ColorToken::custom("shell-edge");
+pub(super) const SHELL_FACE: ColorToken = ColorToken::custom("shell-face");
+pub(super) const SHELL_TEXT: ColorToken = ColorToken::custom("shell-text");
+pub(super) const HEADER_TEXT: ColorToken = ColorToken::custom("header-text");
+pub(super) const HEADER_DETAIL: ColorToken = ColorToken::custom("header-detail");
 #[derive(Clone, Copy)]
 pub(super) struct Metrics {
     pub(super) compact: bool,
@@ -123,6 +126,13 @@ impl Metrics {
     pub fn library_row_height(self) -> i32 {
         self.sized(40, 48, 80)
     }
+    pub fn platform_row_min_height(self) -> i32 {
+        if self.compact {
+            return self.library_row_min_height();
+        }
+        // Allow for the full focus outline, sprite and a native single-line title.
+        i32::from(TITLE_SIZE) + ROW_LEADING + self.shadow_height() + self.sized(14, 19, 20)
+    }
     pub fn library_row_min_height(self) -> i32 {
         i32::from(TITLE_SIZE + self.row_detail)
             + ROW_LEADING * 2
@@ -140,8 +150,8 @@ impl Metrics {
     }
     pub fn cartridge_title_padding(self) -> Padding {
         Padding {
-            left: self.gap.into(),
-            right: self.gap.into(),
+            left: 4.into(),
+            right: 4.into(),
             ..Default::default()
         }
     }

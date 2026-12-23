@@ -43,6 +43,7 @@ pub enum MenuAction {
     ShowSaveDetails,
     ExpandDetail,
     CycleTheme,
+    CycleShelf,
     ToggleSound,
     ShowControls,
     ShowDevice,

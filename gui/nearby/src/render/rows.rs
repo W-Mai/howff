@@ -6,6 +6,7 @@ use mirui::prelude::*;
 enum Key {
     Named(String),
     Slot(usize),
+    Rack(usize),
     Anonymous { revision: u64, index: usize },
 }
 
@@ -34,6 +35,10 @@ pub(super) struct Row {
     #[observe]
     pub index: usize,
     #[observe]
+    pub rack_number: usize,
+    #[observe]
+    pub pose: super::cartridge::Pose,
+    #[observe]
     pub strength: u8,
     #[observe]
     pub available: bool,
@@ -43,6 +48,10 @@ pub(super) struct Row {
     pub icon: u8,
     #[observe]
     pub platform: super::consoles::Platform,
+    #[observe]
+    pub platform_label: Option<&'static str>,
+    #[observe]
+    pub game_count: Option<usize>,
     #[observe]
     pub favorite: bool,
 }
@@ -90,6 +99,11 @@ pub(super) struct CartridgeStamp {
 }
 
 impl Row {
+    pub fn present_pose(&mut self, pose: super::cartridge::Pose) -> TextChanged {
+        self.pose = pose;
+        TextChanged(false)
+    }
+
     pub fn cartridge_stamp(&self) -> CartridgeStamp {
         CartridgeStamp {
             title: self.title_revision,
@@ -104,8 +118,10 @@ impl Row {
 
     pub fn room(index: usize, data: &RoomRow) -> Self {
         Self {
+            pose: Default::default(),
             key: Key::Named(data.key.clone()),
             index,
+            rack_number: 0,
             name: data.name.clone(),
             detail: data.detail.clone(),
             room: true,
@@ -118,6 +134,8 @@ impl Row {
             available: data.available,
             directory: false,
             icon: 0,
+            game_count: None,
+            platform_label: None,
             platform: super::consoles::Platform::Unknown,
             favorite: false,
         }
@@ -132,14 +150,26 @@ impl Row {
                 .static_picture
                 .read(super::static_snapshot::Picture::frozen)
                 .into(),
+            pose: self.pose.frozen(),
             ..Self::game(self.index, data)
         }
     }
 
+    pub fn platform_entry(index: usize, data: &GameRow) -> Self {
+        let mut row = Self::game(index, data);
+        row.game_count = data.game_count;
+        if data.directory && !data.name.contains(" · ") {
+            row.platform_label = row.platform.list_label(&data.icon, &data.name);
+        }
+        row
+    }
+
     pub fn game(index: usize, data: &GameRow) -> Self {
         Self {
+            pose: Default::default(),
             key: Key::Named(data.key.clone()),
             index,
+            rack_number: 0,
             name: data.name.clone(),
             detail: data.detail.clone(),
             room: false,
@@ -151,6 +181,8 @@ impl Row {
             strength: 0,
             available: data.available,
             directory: data.directory,
+            game_count: None,
+            platform_label: None,
             platform: super::consoles::Platform::from_id(&data.icon),
             favorite: data.favorite,
             icon: match data.icon.as_str() {
@@ -162,7 +194,23 @@ impl Row {
     }
 }
 
-// Normalize ambiguous transport keys at ingestion; ModelList owns member identities.
+// Rotate only the visual bindings. The underlying game order and input
+// generation still come from the current view.
+pub(super) fn reconcile_rack(
+    list: &mut ModelList<Row>,
+    mut rows: Vec<Row>,
+    revision: u64,
+    origin: usize,
+) {
+    // Keep physical storage stable. Row.index stays in logical display order.
+    let count = rows.len().max(1);
+    rows.rotate_right(origin % count);
+    for (slot, row) in rows.iter_mut().enumerate() {
+        row.key = Key::Rack(slot);
+    }
+    reconcile(list, rows, revision);
+}
+
 pub(super) fn reconcile_slots(list: &mut ModelList<Row>, mut rows: Vec<Row>, revision: u64) {
     // Catalog slots own display bindings; game identity stays in the captured View.
     for row in &mut rows {
@@ -261,8 +309,12 @@ mod tests {
 
     #[test]
     fn retained_labels_observe_content_independently_of_window_position() {
-        let mut app = App::headless(640, 480);
-        app.with_default_widgets().with_default_systems();
+        let mut app = App::builder(mirui::surface::framebuf::FramebufSurface::headless(
+            640, 480,
+        ))
+        .with_config(crate::render::APP_CONFIG)
+        .build();
+        app.with_default_systems();
         crate::render::install(&mut app).unwrap();
         let state = app
             .world

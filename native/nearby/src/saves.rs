@@ -1,4 +1,5 @@
 use howff_platform::arkos;
+pub(crate) mod checkpoint;
 mod files;
 pub mod launch;
 pub(crate) mod resume;
@@ -38,6 +39,22 @@ type Thumbnail = (
     (u32, u32),
     Option<(u64, Option<std::time::SystemTime>)>,
 );
+fn photograph(state: &Path, modified: u64) -> howff_menu::saves::Photograph {
+    let (path, size, revision) = thumbnail(&PathBuf::from(format!("{}.png", state.display())));
+    howff_menu::saves::Photograph {
+        kind: Kind::State,
+        path,
+        size,
+        revision,
+        time: time_label(modified),
+    }
+}
+
+pub(crate) fn slot_photo(state: &Path) -> Option<howff_menu::saves::Photograph> {
+    let stamp = files::stamp(state).ok()?;
+    (stamp.bytes > 0).then(|| photograph(state, stamp.modified))
+}
+
 fn thumbnail(path: &Path) -> Thumbnail {
     use std::io::Read;
     let result = (|| -> Result<_> {
@@ -92,6 +109,8 @@ struct Backup {
     original: Record,
     digest: String,
     thumbnail_digest: Option<String>,
+    #[serde(default)]
+    proof: Option<resume::Receipt>,
     created: u64,
 }
 
@@ -101,6 +120,9 @@ pub struct Store {
     root: PathBuf,
     title: String,
     records: BTreeMap<String, Record>,
+    origin: Option<(PathBuf, String)>,
+    histories: Vec<checkpoint::History>,
+    manifests: BTreeMap<PathBuf, (String, Backup)>,
 }
 
 fn hash(value: impl AsRef<[u8]>) -> String {
@@ -109,6 +131,7 @@ fn hash(value: impl AsRef<[u8]>) -> String {
 
 #[derive(Default)]
 pub struct Applied {
+    pub room: Option<String>,
     pub launch: Option<launch::Intent>,
     pub copied_to: Option<String>,
 }
@@ -134,7 +157,38 @@ impl Store {
             root,
             title,
             records: BTreeMap::new(),
+            origin: None,
+            histories: vec![],
+            manifests: BTreeMap::new(),
         })
+    }
+    pub(crate) fn with_context(self, context: &crate::context::Context) -> Self {
+        self.with_origin(context.game_path.clone(), context.frontend_sha256.clone())
+    }
+    pub(crate) fn with_origin(mut self, game: PathBuf, frontend: String) -> Self {
+        self.origin = Some((game, frontend));
+        self
+    }
+    fn proof(&self, path: &Path, revision: &str) -> Option<resume::Receipt> {
+        let (game, _) = self.origin.as_ref()?;
+        resume::Receipt::for_file(game, path, revision)
+    }
+    fn match_proof(&self, proof: &resume::Receipt) -> SourceMatch {
+        if self
+            .origin
+            .as_ref()
+            .is_some_and(|(_, frontend)| proof.matches(&self.identity, frontend))
+        {
+            SourceMatch::Matched
+        } else if proof.same_core(&self.identity) {
+            SourceMatch::Unrecorded
+        } else {
+            SourceMatch::Conflict
+        }
+    }
+    pub(crate) fn with_histories(mut self, histories: Vec<checkpoint::History>) -> Self {
+        self.histories = histories;
+        self
     }
     pub fn identity(&self) -> &Identity {
         &self.identity
@@ -156,6 +210,11 @@ impl Store {
         } else {
             Default::default()
         };
+        let proof = if kind == Kind::State {
+            self.proof(path, &stamp.revision)
+        } else {
+            None
+        };
         Ok(Record {
             key,
             kind,
@@ -169,8 +228,13 @@ impl Store {
             thumbnail,
             thumbnail_size,
             thumbnail_revision,
-            source: SourceMatch::Unrecorded,
-            core: if kind == Kind::Sram {
+            source: proof
+                .as_ref()
+                .map(|r| self.match_proof(r))
+                .unwrap_or(SourceMatch::Unrecorded),
+            core: if let Some(proof) = proof {
+                proof.name()
+            } else if kind == Kind::Sram {
                 self.identity.name.clone()
             } else {
                 "未记录".into()
@@ -186,51 +250,20 @@ impl Store {
         if self.paths.sram.is_file() {
             records.push(self.record(&self.paths.sram, Kind::Sram, None, "当前进度".into())?);
         }
-        let parent = self.paths.state.parent().ok_or("存档目录缺失")?;
-        let stem = self
-            .paths
-            .state
-            .file_name()
-            .ok_or("存档名称缺失")?
-            .to_string_lossy();
-        if parent.is_dir() {
-            for entry in fs::read_dir(parent)? {
-                let entry = entry?;
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                let slot = if name == stem {
-                    Some(0)
-                } else if let Some(suffix) = name.strip_prefix(stem.as_ref()) {
-                    if suffix == ".auto" {
-                        Some(-1)
-                    } else if !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()) {
-                        suffix.parse::<i32>().ok().filter(|v| (0..=999).contains(v))
-                    } else {
-                        None
-                    }
+        for (slot, path) in self.paths.state_files()? {
+            require(records.len() < MAX_RECORDS, "存档条目过多")?;
+            records.push(self.record(
+                &path,
+                Kind::State,
+                Some(slot),
+                if slot < 0 {
+                    "自动存档".into()
                 } else {
-                    None
-                };
-                if let Some(slot) = slot
-                    && entry.path().is_file()
-                {
-                    if entry.path() != self.paths.slot_path(slot) {
-                        continue;
-                    }
-                    require(records.len() < MAX_RECORDS, "存档条目过多")?;
-                    records.push(self.record(
-                        &entry.path(),
-                        Kind::State,
-                        Some(slot),
-                        if slot < 0 {
-                            "自动存档".into()
-                        } else {
-                            format!("槽位 {slot}")
-                        },
-                    )?);
-                }
-            }
+                    format!("槽位 {slot}")
+                },
+            )?);
         }
+        let mut manifests = BTreeMap::new();
         if self.root.is_dir() {
             for entry in fs::read_dir(&self.root)? {
                 let path = entry?.path();
@@ -241,15 +274,29 @@ impl Store {
                 {
                     continue;
                 }
-                let backup: Backup = files::read_manifest(&path)?;
-                require(
-                    backup.schema == 1 && backup.identity == self.identity,
-                    "备份来源已变化",
-                )?;
-                let data = self.backup_path(&backup.id, "data")?;
-                if !data.is_file() {
+                let Ok(meta) = files::stamp(&path) else {
+                    continue;
+                };
+                let Some(backup) = self
+                    .manifests
+                    .remove(&path)
+                    .filter(|(revision, _)| *revision == meta.revision)
+                    .map(|(_, b)| b)
+                    .or_else(|| files::read_manifest::<Backup>(&path).ok())
+                else {
+                    continue;
+                };
+                if backup.schema != 1
+                    || backup.identity != self.identity
+                    || path.file_stem() != Some(std::ffi::OsStr::new(&backup.id))
+                {
                     continue;
                 }
+                let data = self.backup_path(&backup.id, "data")?;
+                if !data.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                    continue;
+                }
+                manifests.insert(path, (meta.revision, backup.clone()));
                 let mut record = self.record(
                     &data,
                     Kind::Backup,
@@ -259,7 +306,11 @@ impl Store {
                 record.key = backup.id.clone();
                 record.modified = backup.created;
                 record.time_label = time_label(backup.created);
-                record.source = backup.original.source;
+                record.source = backup
+                    .proof
+                    .as_ref()
+                    .map(|proof| self.match_proof(proof))
+                    .unwrap_or(backup.original.source);
                 record.core = backup.original.core;
                 if backup.thumbnail_digest.is_some() {
                     (
@@ -272,7 +323,36 @@ impl Store {
                 records.push(record);
             }
         }
-        let automatic = |record: &Record| record.kind == Kind::State && record.slot == Some(-1);
+        self.manifests = manifests;
+        for history in &self.histories {
+            let room = history.is_host();
+            for (position, p) in history.points().into_iter().enumerate() {
+                let kind = if room { Kind::Room } else { Kind::Checkpoint };
+                let title = match (room, position == 0) {
+                    (true, true) => "联机存档",
+                    (true, false) => "上次联机",
+                    (false, true) => "定时存档",
+                    (false, false) => "上次定时存档",
+                };
+                let mut r = self.record(&p.path, kind, None, title.into())?;
+                if p.revision != r.revision {
+                    continue;
+                }
+                r.key = p.key();
+                r.source = SourceMatch::Matched;
+                r.core = history.core_name.clone();
+                if let Some(photo) = p.picture() {
+                    r.thumbnail = photo.path;
+                    r.thumbnail_size = photo.size;
+                    r.thumbnail_revision = photo.revision;
+                }
+                records.push(r);
+            }
+        }
+        let automatic = |record: &Record| {
+            (record.kind == Kind::State && record.slot == Some(-1))
+                || record.kind == Kind::Checkpoint
+        };
         records.sort_by(|a, b| {
             automatic(b)
                 .cmp(&automatic(a))
@@ -321,6 +401,11 @@ impl Store {
             identity: self.identity.clone(),
             original: record.clone(),
             digest,
+            proof: if record.kind == Kind::State {
+                self.proof(Path::new(&record.path), &record.revision)
+            } else {
+                None
+            },
             thumbnail_digest,
             created: crate::system::wall_time() as u64,
         };
@@ -366,9 +451,49 @@ impl Store {
         }
         Ok(())
     }
+    fn protect(&self, record: &Record) -> Result<()> {
+        let path = Path::new(&record.path);
+        let index = self.root.join(format!("{}.protection", record.key));
+        let mut ids = files::read_manifest::<Vec<String>>(&index).unwrap_or_default();
+        let digest = crate::content::digest(path)?;
+        for id in &ids {
+            let Ok(file) = self.backup_path(id, "json") else {
+                continue;
+            };
+            if let Ok(b) = files::read_manifest::<Backup>(&file)
+                && b.identity == self.identity
+                && b.original.path == record.path
+                && b.digest == digest
+                && crate::content::digest(&self.backup_path(id, "data")?)
+                    .is_ok_and(|actual| actual == digest)
+                && b.thumbnail_digest
+                    == crate::content::digest(Path::new(&format!("{}.png", record.path))).ok()
+                && b.thumbnail_digest.as_ref().is_none_or(|d| {
+                    self.backup_path(id, "png")
+                        .is_ok_and(|p| crate::content::digest(&p).ok().as_ref() == Some(d))
+                })
+            {
+                return require(
+                    files::stamp(path)?.revision == record.revision,
+                    "进度已变化",
+                );
+            }
+        }
+        ids.insert(0, self.capture(record)?);
+        let stale = ids.split_off(ids.len().min(12));
+        crate::system::write(&index, &ids)?;
+        for id in stale {
+            for ext in ["json", "data", "png"] {
+                if let Ok(p) = self.backup_path(&id, ext) {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn backup_progress(&self) -> Result<()> {
         if self.paths.sram.is_file() {
-            self.capture(&self.record(&self.paths.sram, Kind::Sram, None, "原进度".into())?)?;
+            self.protect(&self.record(&self.paths.sram, Kind::Sram, None, "原进度".into())?)?;
         }
         Ok(())
     }
@@ -376,6 +501,9 @@ impl Store {
         files::directory(self.root.parent().ok_or("备份目录缺失")?)?;
         let _lock = crate::system::Lock::try_acquire(&self.root.with_extension("lock"))?;
         self.recover()?;
+        if loading && slot < -1 {
+            return self.backup_progress();
+        }
         let path = self.paths.slot_path(slot);
         if loading {
             let record = self.record(&path, Kind::State, Some(slot), "载入存档".into())?;
@@ -385,7 +513,7 @@ impl Store {
         match fs::symlink_metadata(&path) {
             Ok(metadata) => {
                 require(metadata.is_file(), "当前槽位类型无效")?;
-                self.capture(&self.record(&path, Kind::State, Some(slot), "游戏内存档".into())?)?;
+                self.protect(&self.record(&path, Kind::State, Some(slot), "游戏内存档".into())?)?;
                 Ok(())
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -403,6 +531,20 @@ impl Store {
             Operation::Backup => {
                 result.copied_to = Some(self.capture(&record)?);
             }
+            Operation::Load if matches!(record.kind, Kind::Room | Kind::Checkpoint) => {
+                let room = record.kind == Kind::Room;
+                self.histories
+                    .iter()
+                    .find(|h| h.is_host() == room)
+                    .ok_or("存档来源已变化")?
+                    .select(key)?;
+                if room {
+                    result.room = Some(key.into())
+                } else {
+                    self.backup_progress()?;
+                    result.launch = Some(launch::Intent::Checkpoint { key: key.into() });
+                }
+            }
             Operation::Load => {
                 self.backup_progress()?;
                 result.launch = Some(launch::Intent::State {
@@ -410,7 +552,7 @@ impl Store {
                     revision: record.revision,
                 });
             }
-            Operation::Start => result.launch = Some(launch::Intent::Configured),
+            Operation::Start => result.launch = Some(launch::Intent::Sram),
             Operation::Fresh => result.launch = Some(launch::Intent::Fresh),
             Operation::Delete => {
                 if record.kind != Kind::Backup {
@@ -500,6 +642,11 @@ impl Store {
         } else if thumbnail.is_file() && backup.original.slot.is_some() {
             fs::remove_file(thumbnail)?;
         }
+        if let Some(proof) = backup.proof
+            && let Some((game, _)) = &self.origin
+        {
+            proof.publish(game, target, &backup.digest)?;
+        }
         Ok(())
     }
     pub fn recover(&self) -> Result<()> {
@@ -528,8 +675,18 @@ impl Store {
         }
         if let Some(id) = journal.before {
             self.replace_backup(&id, &target)?;
-        } else if target.is_file() {
-            fs::remove_file(target)?;
+        } else {
+            let source: Backup = files::read_manifest(&self.backup_path(&journal.source, "json")?)?;
+            let image = PathBuf::from(format!("{}.png", target.display()));
+            if let Some(digest) = source.thumbnail_digest
+                && image.is_file()
+                && crate::content::digest(&image)? == digest
+            {
+                fs::remove_file(image)?;
+            }
+            if target.is_file() {
+                fs::remove_file(target)?;
+            }
         }
         fs::remove_file(path)?;
         Ok(())

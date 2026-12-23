@@ -25,7 +25,7 @@ impl AudioSink for RecordingSink {
 
 fn setup() -> (App<impl FramebufferAccess>, SoundStateHandle, RecordingSink) {
     let mut app = App::headless(16, 16);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.spawn_root().id();
     let sink = RecordingSink::default();
     app.add_plugin(AudioPlugin::new(sink.clone(), &bank::BANK));
@@ -116,6 +116,13 @@ fn model_effects_preserve_policy_commands_and_dispatch_in_the_same_frame() {
                     gain: 255,
                 },
             ]);
+            for &id in bank::layers(cue) {
+                expected.extend([
+                    AudioCommand::Stop { cue: id },
+                    AudioCommand::Play { cue: id, gain: 255 },
+                ]);
+            }
+            expected.extend(bank::resonance(cue).iter().copied().map(AudioCommand::Tone));
         }
         match delivery {
             Delivery::View { view, at } => state.present(&view, at),
@@ -204,7 +211,7 @@ fn repeated_inputs_keep_delivery_order_and_theme_confirmation_keeps_its_policy()
         .borrow()
         .iter()
         .filter_map(|command| match command {
-            AudioCommand::Play { cue, .. } => Some(*cue),
+            AudioCommand::Play { cue, .. } if cue.get() <= Cue::Charge as u16 => Some(*cue),
             _ => None,
         })
         .collect();
@@ -362,7 +369,7 @@ fn room_sounds_follow_confirmed_availability_across_repeated_reports() {
             .borrow()
             .iter()
             .filter_map(|command| match command {
-                AudioCommand::Play { cue, .. } => Some(*cue),
+                AudioCommand::Play { cue, .. } if cue.get() <= Cue::Charge as u16 => Some(*cue),
                 _ => None,
             })
             .collect();
@@ -442,7 +449,7 @@ fn favorite_audio_follows_committed_game_membership() {
         .borrow()
         .iter()
         .filter_map(|c| match c {
-            AudioCommand::Play { cue, .. } => Some(*cue),
+            AudioCommand::Play { cue, .. } if cue.get() <= Cue::Charge as u16 => Some(*cue),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -483,9 +490,156 @@ fn coalesced_favorite_commits_play_once_each_after_the_initial_snapshot() {
         .borrow()
         .iter()
         .filter_map(|c| match c {
-            AudioCommand::Play { cue, .. } => Some(*cue),
+            AudioCommand::Play { cue, .. } if cue.get() <= Cue::Charge as u16 => Some(*cue),
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(played, [Cue::LabelOn.id(), Cue::LabelOff.id()]);
+}
+
+#[test]
+fn cartridge_press_is_a_single_audible_edge_before_release() {
+    let (mut app, _, sink) = setup();
+    let launcher = app.add_model(crate::launcher::Launcher::default()).finish();
+    bind_transport(&launcher, app.audio().unwrap()).unwrap();
+    let mut games = View::default();
+    games.launcher.enabled = true;
+    games.launcher.key = "game".into();
+    launcher.present(&games);
+    launcher.press(0);
+    app.render().unwrap();
+    let mut mixer = mirui::audio::AudioMixer::<8>::new(&bank::BANK, 48_000).unwrap();
+    for command in sink.0.borrow_mut().drain(..) {
+        mixer.apply(command).unwrap();
+    }
+    assert!(mixer.active_voice_count() > 1);
+    let mut pcm = [0; 512];
+    mixer.render_mono(&mut pcm);
+    assert!(pcm.iter().any(|sample| *sample != 0));
+    launcher.press(16);
+    launcher.release(96);
+    app.render().unwrap();
+    assert!(
+        !sink
+            .0
+            .borrow()
+            .iter()
+            .any(|command| matches!(command, AudioCommand::Play { .. } | AudioCommand::Tone(_)))
+    );
+}
+
+#[test]
+fn cartridge_strokes_follow_visible_motion_and_never_replay_after_mute_or_stall() {
+    for (muted, library) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (mut app, _, sink) = setup();
+        let audio = app.audio().unwrap();
+        audio.set_muted(muted);
+        let launcher = app.add_model(crate::launcher::Launcher::default()).finish();
+        let mut chime = bind_transport(&launcher, audio.clone()).unwrap();
+        let start = Instant::now();
+        let mut power_at = None;
+        let mut release_at = None;
+        let mut games = View::default();
+        games.launcher.enabled = true;
+        games.launcher.tab = usize::from(library);
+        games.launcher.inserting = true;
+        launcher.present(&games);
+        for t in (0..=2000).step_by(16) {
+            launcher.tick(t);
+            launcher.tick(t);
+            app.render().unwrap();
+            let now = start + Duration::from_millis(t);
+            if !chime.after_frame(true, now) {
+                power_at.get_or_insert(now);
+            } else if power_at.is_some() {
+                release_at.get_or_insert(now);
+            }
+        }
+        assert!(launcher.tray().unwrap().seated);
+        assert_eq!(power_at.is_none(), muted);
+        if let Some(power) = power_at {
+            let tail = release_at.unwrap().duration_since(power).as_millis();
+            assert!((520..=600).contains(&tail), "launch tail: {tail} ms");
+        }
+        assert!(chime.after_frame(false, start + Duration::from_secs(2)));
+        if muted {
+            assert!(
+                !sink
+                    .0
+                    .borrow()
+                    .iter()
+                    .any(|c| matches!(c, AudioCommand::Tone(_)))
+            );
+        }
+        audio.set_muted(false);
+        games.launcher.inserting = false;
+        games.launcher.returning = true;
+        launcher.present(&games);
+        for t in (2016..=3584).step_by(16) {
+            launcher.tick(t);
+            app.render().unwrap();
+        }
+        assert!(launcher.tray().is_none());
+        games.launcher.returning = false;
+        games.launcher.inserting = true;
+        launcher.present(&games);
+        launcher.tick(3600);
+        launcher.tick(5600);
+        app.render().unwrap();
+        assert!(chime.after_frame(true, start + Duration::from_millis(5600)));
+        let played: Vec<_> = sink
+            .0
+            .borrow()
+            .iter()
+            .filter_map(|c| match c {
+                AudioCommand::Play { cue, .. } if cue.get() <= Cue::Charge as u16 => Some(*cue),
+                _ => None,
+            })
+            .collect();
+        let cues = [
+            Cue::DockContact,
+            Cue::DockLatch,
+            Cue::DockPower,
+            Cue::DockUnlock,
+            Cue::DockPop,
+            Cue::DockReturn,
+        ]
+        .map(Cue::id);
+        let mut expected = cues[if muted { 3 } else { 0 }..].to_vec();
+        if library {
+            if !muted {
+                expected.insert(0, Cue::DockClip.id());
+            }
+            expected.push(Cue::DockUnclip.id());
+        }
+        assert_eq!(played, expected);
+    }
+}
+
+#[test]
+fn silent_or_aborted_insertions_do_not_hold_the_next_launch() {
+    for cancel in [false, true] {
+        let (mut app, _, _) = setup();
+        let audio = app.audio().unwrap();
+        let launcher = app.add_model(crate::launcher::Launcher::default()).finish();
+        let mut chime = bind_transport(&launcher, audio.clone()).unwrap();
+        let mut games = View::default();
+        games.launcher.enabled = true;
+        games.launcher.inserting = true;
+        launcher.present(&games);
+        let start = Instant::now();
+        for t in (0..=1024).step_by(16) {
+            launcher.tick(t);
+            app.render().unwrap();
+            chime.after_frame(true, start + Duration::from_millis(t));
+        }
+        let now = start + Duration::from_millis(1040);
+        assert!(!chime.after_frame(true, now));
+        if !cancel {
+            audio.set_master_gain(0);
+        }
+        assert!(chime.after_frame(!cancel, now));
+        audio.set_master_gain(96);
+        assert!(chime.after_frame(true, now));
+    }
 }

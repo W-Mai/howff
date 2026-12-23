@@ -1,3 +1,4 @@
+use crate::render::motion::timing::{INTERACTIVE, SMOOTH};
 use mirui::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -36,7 +37,96 @@ pub(super) enum Platform {
     Engine,
     Ports,
 }
+pub(super) fn caption(id: &str, name: &str) -> String {
+    let (base, suffix) = name
+        .split_once(" · ")
+        .map_or((name, None), |(base, suffix)| (base, Some(suffix)));
+    let title = match (id, base) {
+        ("nes", "NES / FC" | "FC" | "NES") => "Family Computer",
+        ("snes", "SFC" | "SNES") => "Super Famicom",
+        ("gba", "GBA") => "Game Boy Advance",
+        ("gb", "GB") => "Game Boy",
+        ("gbc", "GBC") => "Game Boy Color",
+        ("megadrive", "MD") => "Mega Drive",
+        ("mastersystem", "SMS") => "Master System",
+        _ => return name.to_owned(),
+    };
+    match suffix {
+        Some(suffix) => format!("{title} · {suffix}"),
+        None => title.to_owned(),
+    }
+}
 impl Platform {
+    pub(super) fn stripe(self) -> mirui::prelude::Color {
+        use mirui::prelude::Color;
+        match self {
+            Self::Arcade | Self::Neogeo | Self::Cps1 | Self::Cps2 | Self::Cps3 => {
+                Color::rgb(249, 102, 145)
+            }
+            Self::Gb | Self::Gbc | Self::Gamegear => Color::rgb(239, 191, 92),
+            Self::Gba | Self::Nds => Color::rgb(77, 202, 199),
+            Self::Psx | Self::Psp => Color::rgb(164, 150, 242),
+            _ => Color::rgb(249, 119, 70),
+        }
+    }
+    // Artwork is shared across hardware variants. Keep the system id when
+    // choosing the list label so the variants remain distinguishable.
+    pub(super) fn list_label(self, id: &str, name: &str) -> Option<&'static str> {
+        let stamp = self.stamp();
+        match id {
+            "arcade" if name == "Arcade" => Some("街机"),
+            "wonderswancolor" => Some("WSC"),
+            "ngpc" => Some("NGPC"),
+            "n64dd" => Some("64DD"),
+            "pspminis" => Some("Minis"),
+            "pcenginecd" => Some("PCE CD"),
+            "neogeocd" => Some("NEO CD"),
+            "snesmsu" | "snesmsu1" => Some("SFC CD"),
+            "snes-hacks" => Some("SFC 改"),
+            "nes" | "psx" | "snes" | "megadrive" | "mastersystem" | "pcengine" | "segacd"
+            | "sega32x" | "neogeo" | "wonderswan" | "atarilynx" | "gamegear" | "dreamcast"
+            | "saturn" | "virtualboy" => Some(stamp),
+            _ if !stamp.is_empty() && stamp.eq_ignore_ascii_case(id) => Some(stamp),
+            _ => None,
+        }
+    }
+
+    pub(super) fn stamp(self) -> &'static str {
+        match self {
+            Self::Unknown | Self::Favorites => "",
+            Self::Nes => "FC",
+            Self::Fds => "FDS",
+            Self::Snes => "SFC",
+            Self::Megadrive => "MD",
+            Self::Mastersystem => "SMS",
+            Self::Segacd => "MCD",
+            Self::Sega32X => "32X",
+            Self::Pcengine => "PCE",
+            Self::Arcade => "ARC",
+            Self::Neogeo => "NEO",
+            Self::Cps1 => "CPS1",
+            Self::Cps2 => "CPS2",
+            Self::Cps3 => "CPS3",
+            Self::Psx => "PS",
+            Self::Gb => "GB",
+            Self::Gbc => "GBC",
+            Self::Gba => "GBA",
+            Self::Psp => "PSP",
+            Self::Gamegear => "GG",
+            Self::Lynx => "LYNX",
+            Self::Wonderswan => "WS",
+            Self::Ngp => "NGP",
+            Self::Nds => "NDS",
+            Self::Dreamcast => "DC",
+            Self::N64 => "N64",
+            Self::Saturn => "SS",
+            Self::Virtualboy => "VB",
+            Self::Computer => "PC",
+            Self::Phone => "MOB",
+            Self::Engine => "ENG",
+            Self::Ports => "PORT",
+        }
+    }
     pub(super) fn from_id(id: &str) -> Self {
         match id.to_ascii_lowercase().as_str() {
             "favorites" => Self::Favorites,
@@ -90,10 +180,58 @@ impl Platform {
     }
 }
 
+pub(super) fn glyph(platform: Platform) -> mirui::render::path::Path {
+    use Platform::*;
+    match platform {
+        Nes | Fds | Snes | Megadrive | Mastersystem | Pcengine | N64 => {
+            path!(M 4 2 H 12 V 6 H 16 V 14 H 12 V 12 H 4 V 14 H 0 V 6 H 4 Z M 2 8 V 10 H 14 V 8 Z)
+        }
+        Arcade | Neogeo | Cps1 | Cps2 | Cps3 => {
+            path!(M 2 1 H 14 V 7 H 12 V 10 H 14 V 15 H 2 V 10 H 4 V 7 H 2 Z M 4 3 V 5 H 12 V 3 Z M 6 7 V 9 H 10 V 7 Z M 4 11 V 13 H 12 V 11 Z)
+        }
+        Gba | Psp | Gamegear | Lynx | Wonderswan | Ngp => {
+            path!(M 2 4 H 14 V 6 H 16 V 11 H 14 V 13 H 2 V 11 H 0 V 6 H 2 Z M 4 6 V 11 H 12 V 6 Z)
+        }
+        Gb | Gbc | Virtualboy | Phone | Nds => {
+            path!(M 3 0 H 13 V 14 H 11 V 16 H 3 Z M 5 2 V 8 H 11 V 2 Z M 5 10 V 12 H 7 V 10 Z M 9 10 V 12 H 11 V 10 Z)
+        }
+        Psx | Dreamcast | Saturn | Segacd | Sega32X => {
+            path!(M 2 3 H 14 V 5 H 16 V 11 H 14 V 13 H 2 V 11 H 0 V 5 H 2 Z M 4 5 V 11 H 12 V 5 Z M 7 7 H 9 V 9 H 7 Z)
+        }
+        Favorites => {
+            path!(M 4 1 H 12 V 3 H 14 V 5 H 16 V 11 H 14 V 13 H 12 V 15 H 4 V 13 H 2 V 11 H 0 V 5 H 2 V 3 H 4 Z M 7 3 V 9 H 12 V 7 H 9 V 3 Z)
+        }
+        _ => {
+            path!(M 1 2 H 15 V 12 H 10 V 13 H 13 V 15 H 3 V 13 H 6 V 12 H 1 Z M 3 4 V 10 H 13 V 4 Z)
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_machine_art_keeps_distinct_platform_labels() {
+    for (base, variant) in [
+        ("wonderswan", "wonderswancolor"),
+        ("ngp", "ngpc"),
+        ("psp", "pspminis"),
+        ("n64", "n64dd"),
+        ("pcengine", "pcenginecd"),
+        ("neogeo", "neogeocd"),
+        ("snes", "snesmsu"),
+    ] {
+        let machine = Platform::from_id(base);
+        assert_eq!(machine, Platform::from_id(variant));
+        assert_ne!(
+            machine.list_label(base, base).unwrap(),
+            machine.list_label(variant, variant).unwrap()
+        );
+    }
+}
+
 mod vectors;
 
 use mirui::{
-    anim::{INTERACTIVE, SMOOTH, Spring},
+    anim::Spring,
     render::{canvas::Paint, command::DrawCommand, raster::FillRule},
     types::Transform,
     ui::view::PaintCtx,
@@ -195,19 +333,35 @@ impl PreviewMotion {
 #[component]
 struct ConsoleIcon(Platform);
 
+#[component]
+pub(super) struct RowConsole {
+    pub(super) row: model!(super::rows::Row),
+}
+
+#[view(component = RowConsole, invalidation = Visual)]
+pub(super) fn row_console(row: model!(component.row, watch(platform)), paint: paint!()) {
+    draw_icon(paint, row.platform);
+}
+
 #[compose]
 pub(super) fn console(platform: Platform) -> Entity {
     ui! {
-        View (grow: 1.0, min_height: 0, min_width: 0) [ConsoleIcon(platform)]
+        View (grow: 1.0, min_height: 0, min_width: 0) [
+            ConsoleIcon(platform),
+        ]
     }
 }
 
 #[view(component = ConsoleIcon, invalidation = Visual)]
 pub(super) fn console_icon(icon: component!(), paint: paint!()) {
+    draw_icon(paint, icon.0);
+}
+
+fn draw_icon(paint: &mut PaintCtx<'_>, platform: Platform) {
     draw_machine(
         paint,
         MachinePose {
-            platform: icon.0,
+            platform,
             progress: Fixed::ONE,
             side: 0,
         },
@@ -234,7 +388,11 @@ pub(super) fn console_preview(
 fn draw_machine(paint: &mut PaintCtx<'_>, pose: MachinePose, staged: bool) {
     let rect = paint.rect();
     let stage = if staged {
-        rect.w.min(rect.h) * 9 / 10
+        if pose.platform == Platform::Nes {
+            rect.w.min(rect.h * 4 / 3)
+        } else {
+            rect.w.min(rect.h * 5 / 4) * 9 / 10
+        }
     } else {
         rect.w.min(rect.h)
     };
@@ -268,7 +426,33 @@ fn draw_machine(paint: &mut PaintCtx<'_>, pose: MachinePose, staged: bool) {
             _ if index % 2 == 0 => (-23, -38),
             _ => (29, 29),
         };
-        let position = transform.compose(&Transform::translate(offset * x * pose.side, offset * y));
+        use Platform::*;
+        // Hinges and display rows are in the same units as the machine paths.
+        let hinge = |y: i32| {
+            Transform::translate(Fixed::ZERO, offset * y)
+                .compose(&Transform::scale(Fixed::ONE, progress))
+        };
+        let part_pose = match (pose.platform, index) {
+            (Gb | Gbc, 4) => hinge(24),
+            (Gba, 5) => hinge(46),
+            (Psp, 2) => hinge(50),
+            (Psx, 3 | 4) => hinge(33),
+            (Arcade, 4) => hinge(34),
+            (Arcade, 1) => Transform::translate(offset * 46, Fixed::ZERO)
+                .compose(&Transform::scale(progress, Fixed::ONE)),
+            (Arcade, 8 | 9) => Transform::translate(Fixed::from_int(54), Fixed::from_int(81))
+                .compose(&Transform::rotate_deg(offset * 52 * pose.side))
+                .compose(&Transform::translate(
+                    Fixed::from_int(-54),
+                    Fixed::from_int(-81),
+                )),
+            (Gba, 11) => Transform::translate(offset * (-19), offset * 10),
+            (Gba, 12) => Transform::translate(offset * 19, offset * 10),
+            (Gba, 6 | 7) | (Psp, 3) => Transform::translate(offset * (-34), Fixed::ZERO),
+            (Gba, 8 | 9) | (Psp, 4) => Transform::translate(offset * 34, Fixed::ZERO),
+            _ => Transform::translate(offset * x * pose.side, offset * y),
+        };
+        let position = transform.compose(&part_pose);
         paint.draw(&DrawCommand::FillPath {
             path: &part.path,
             transform: position,

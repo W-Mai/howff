@@ -75,6 +75,7 @@ mod tests {
         use super::super::{Controller, Overlay, controls};
         for back in ["back", "confirm"] {
             let mut controller = Controller {
+                returning: None,
                 browsers: [
                     crate::catalog::Browser::new().unwrap(),
                     crate::catalog::Browser::new().unwrap(),

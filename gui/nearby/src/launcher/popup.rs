@@ -68,7 +68,8 @@ impl Track {
 pub(super) struct Route {
     pub wifi: Option<howff_menu::wifi::Page>,
     pub management: Option<super::management::Page>,
-    pub saves: Option<super::saves::Page>,
+    // Save dialogs have their own motion. Only entering or leaving the album changes this route.
+    pub saves: bool,
     pub configuration: Option<howff_menu::configuration::Section>,
     pub details: Option<(howff_menu::details::Section, bool)>,
 }

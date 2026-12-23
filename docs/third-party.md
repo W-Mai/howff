@@ -4,7 +4,7 @@
 
 | 组件 | 许可证 | 源码与发布文件 |
 | --- | --- | --- |
-| mirui / mirx 0.56.0 与 Rust 依赖 | 各 crate 声明的 MIT、Apache、BSD、ISC 等许可证 | [锁定依赖记录](../release/rust-dependencies.json)；Release 的 [howff-0.15.0-rust-sources.tar.gz](https://github.com/W-Mai/howff/releases/download/v0.15.0/howff-0.15.0-rust-sources.tar.gz) 保存构建使用的原始 crate 归档 |
+| mirui / mirx 0.63.0 与 Rust 依赖 | 各 crate 声明的 MIT、Apache、BSD、ISC 等许可证 | [锁定依赖记录](../release/rust-dependencies.json)；对应版本的 Release 附件 `howff-<版本>-rust-sources.tar.gz` 保存构建使用的原始 crate 归档 |
 | Fusion Pixel 像素字体 | SIL Open Font License 1.1 | [字体及其衍生来源许可证](../gui/nearby/assets/OFL.txt) 与 [来源记录](../gui/nearby/assets/font-source.json) |
 | RetroArch 1.22.2 | [GPL-3.0](licenses/retroarch-COPYING.txt) | [上游源码](https://codeload.github.com/libretro/RetroArch/tar.gz/refs/tags/v1.22.2)、[补丁](../native/retroarch_overlay/) 与 [构建脚本](../scripts/build_retroarch_overlay.py) |
 | SDL2 2.32.10 | zlib | [许可证](licenses/SDL2.txt)；Release 提供 `SDL2-2.32.10.tar.gz` 原始源码 |
@@ -20,4 +20,4 @@
 
 GCC 源包为 `gcc-16`、版本 `16-20260315-1ubuntu1~18~ppa3`。`.dsc` 的 SHA-256 校验值用于核对原始归档和打包补丁。游戏、BIOS 和其他模拟器核心使用掌机已有的文件；Nestopia 修正版安装在工具自有目录，对应源码由记录中的精确上游归档、状态补丁和构建脚本组成。
 
-下载源归档见 [v0.19.0 Release](https://github.com/W-Mai/howff/releases/tag/v0.19.0)。发布文件的整体校验值见同页的 `SHA256SUMS`。
+下载源归档见 [v0.20.0 Release](https://github.com/W-Mai/howff/releases/tag/v0.20.0)。发布文件的整体校验值见同页的 `SHA256SUMS`。

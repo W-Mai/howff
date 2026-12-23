@@ -1,8 +1,9 @@
 use crate::model::Action;
+use crate::render::motion::timing::{SMOOTH, SNAPPY};
 use howff_menu::power::{Input, Policy};
 use howff_menu::{Level, SystemLevel};
 use howff_platform::device::Status;
-use mirui::anim::{SMOOTH, Spring, TweenConfig, ease};
+use mirui::anim::{Spring, TweenConfig, ease};
 use mirui::prelude::*;
 
 const PLUG_IN: TweenConfig = TweenConfig::new(250, &ease::OUT_CUBIC);
@@ -88,6 +89,7 @@ pub struct Charging {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
+    Charge,
     Lock,
     Tap(u8),
     Open,
@@ -276,11 +278,7 @@ impl Power {
         self.key_id = Some(key);
         self.held = Some(key);
         self.key = key.1.into();
-        self.pip_motion = Some(Spring::preset(
-            Fixed::from_ratio(2, 3),
-            Fixed::ONE,
-            mirui::anim::SNAPPY,
-        ));
+        self.pip_motion = Some(Spring::preset(Fixed::from_ratio(2, 3), Fixed::ONE, SNAPPY));
         self.pip = Fixed::from_ratio(2, 3);
         if self.taps == 3 {
             self.phase = Phase::Unlocked;
@@ -303,7 +301,10 @@ impl Power {
             }
         } else if attached {
             match self.phase {
-                Phase::Awake => self.plug_at = Some(now),
+                Phase::Awake => {
+                    self.plug_at = Some(now);
+                    self.tone = Some(Tone::Charge);
+                }
                 Phase::Off => self.sleep(now, true),
                 _ => (),
             }
@@ -410,8 +411,7 @@ impl Power {
             Phase::Unlocked if now.saturating_sub(self.start) >= UNLOCK_PAUSE => {
                 self.phase = Phase::Unlatched;
                 self.start = now;
-                self.latch_motion =
-                    Some(Spring::preset(Fixed::ZERO, Fixed::ONE, mirui::anim::SNAPPY));
+                self.latch_motion = Some(Spring::preset(Fixed::ZERO, Fixed::ONE, SNAPPY));
                 self.tone = Some(Tone::Open);
             }
             Phase::Unlatched if now.saturating_sub(self.start) >= LATCH_PAUSE => self.open(now),
@@ -511,8 +511,8 @@ impl Power {
         let gauge = self.gauges[control.index()].get_or_insert_with(|| Gauge {
             deadline: 0,
             level,
-            slide: Spring::preset(Fixed::ZERO, Fixed::ONE, mirui::anim::SNAPPY),
-            fill: Spring::preset(amount, amount, mirui::anim::SNAPPY),
+            slide: Spring::preset(Fixed::ZERO, Fixed::ONE, SNAPPY),
+            fill: Spring::preset(amount, amount, SNAPPY),
         });
         gauge.deadline = now + SIDE_HOLD;
         gauge.level = level;

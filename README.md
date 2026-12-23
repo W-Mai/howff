@@ -10,7 +10,7 @@
 
 [下载安装](https://github.com/W-Mai/howff/releases) · [使用说明](docs/usage.md) · [游戏兼容性](docs/compatibility.md) · [源码构建](docs/building.md)
 
-<img src="docs/assets/nearby-dual-demo.svg" alt="双机演示，从收藏首页创建和加入房间，展示仅组网与主题切换" width="840" />
+<img src="docs/assets/nearby-dual-demo.svg" alt="双机从收藏首页长按 X 建房、按 Select 加入，返回首页后演示仅组网" width="840" />
 
 </div>
 
@@ -57,9 +57,14 @@ Howff 用 Wi-Fi Direct 连接两台 R36S。中文图形界面支持手柄操作�
 
 ## 启动器
 
-从 **Options → Howff Launcher** 打开个人收藏，首页只显示收藏卡带。选中收藏末尾的游戏库图标，按 **A** 展开游戏库，收藏架保留在上方。**B** 逐级返回收藏，**SELECT** 打开附近联机。游戏库展示有游戏的平台和文件夹，提供主机图案、截图与最近游玩记录；在平台列表按 **Y** 搜索游戏。
+从 **Options → Howff Launcher** 进入收藏首页。按 **START → 收藏布局** 切换网格和卡带架，切换后仍选中同一款游戏。
 
-收藏卡带按可用空间排成多行，封面铺满卡带画面。方向键跨行、跨页选择，底部页码随翻页伸缩；收藏页按 **B** 回到第一页。选中末尾的游戏库卡片后，按 **A** 或下键展开游戏库，返回时保留原选中位置。
+<table>
+  <tr><th>网格</th><th>卡带架</th></tr>
+  <tr><td><img src="docs/screenshots/grid.png" alt="网格收藏首页" width="400" /></td><td><img src="docs/screenshots/rack.png" alt="夜色主题的卡带架首页" width="400" /></td></tr>
+</table>
+
+网格按行浏览，左右跨行，到页尾再翻页。卡带架左右翻卡，上下快速移动。选中末尾的游戏库图标，按 **A** 或下键展开游戏库。收藏缩到顶部，按 **B** 逐级返回。在平台列表按 **Y** 搜索游戏。
 
 选中游戏后，短按 **X** 并松开启动单机，长按 **X** 弹出这款游戏的联机面板。在游戏库或搜索结果中按 **Y** 收藏，收藏架中按 **Y** 切换名称／最近游玩排序。**A** 打开游戏操作，可以将游戏移出收藏。单机使用系统原来的模拟器配置和存档，退出后回到刚才的位置。
 
@@ -67,7 +72,7 @@ Howff 用 Wi-Fi Direct 连接两台 R36S。中文图形界面支持手柄操作�
 
 进入 **系统控制 → 系统工具 → Wi-Fi 设置** 扫描网络、输入密码和切换连接。**存储空间** 显示各分区的可用量与总容量，按 **A** 展开挂载点和设备信息。**START → 电源** 提供关机与重启确认。
 
-选中游戏按 **A → 游戏详情** 查看运行核心、BIOS、存档与配置位置；进入 **游戏设置** 编辑游戏、核心或前端设置，保存前查看生效值和目标文件。**存档管理** 分别列出即时存档、游戏进度和备份，支持选槽载入、创建备份与确认恢复。单机存档沿用原路径，联机会话使用独立存档。
+选中游戏按 **A → 游戏详情** 查看运行核心、BIOS、存档与配置位置；进入 **游戏设置** 编辑游戏、核心或前端设置，保存前查看生效值和目标文件。**A → 存档** 可浏览即时存档、游戏内存档和联机存档。游戏中按 **FN + X** 保存或载入单机进度，保存默认选中新槽位。支持共享状态的联机游戏可以从联机存档建房。详见[数据与存档](docs/data.md)。
 
 当前核心标明「工具优化」或「设备原有」。加入房间时使用房主确定的核心，完成游戏内容核对后开局。
 
@@ -75,7 +80,7 @@ Howff 用 Wi-Fi Direct 连接两台 R36S。中文图形界面支持手柄操作�
 
 ## 仅组网
 
-进入 **Options → Howff Nearby → 仅组网**，一台创建房间，另一台选中房间加入。连接完成后，两台按 **A「返回系统」**，再启动支持局域网联机的游戏，在游戏内创建或查找房间。
+从收藏首页按 **Select**，向下展开操作并选择 **仅组网 → 创建房间**。另一台在首页按 **Select**，选择房间加入。连接完成后按 **B** 返回首页并保持连接，再打开支持局域网联机的游戏。
 
 在启动器按 **Select** 或重新打开 Howff Nearby，可查看已连接的设备和地址。按 **B** 或选中返回按钮按 **A**，连接继续保持。要恢复原 Wi-Fi，向右选择 **断开组网**，再选择 **确认断开**。
 
@@ -109,11 +114,11 @@ Howff 用 Wi-Fi Direct 连接两台 R36S。中文图形界面支持手柄操作�
 
 <table>
   <tr><td align="center"><b>选择游戏</b></td><td align="center"><b>搜索房间</b></td></tr>
-  <tr><td><img src="docs/screenshots/game-picker.png" alt="选择平台与游戏" width="320" /></td><td><img src="docs/screenshots/room-list.png" alt="选择附近房间" width="320" /></td></tr>
+  <tr><td><img src="docs/screenshots/game-picker.png" alt="展开游戏库后选择游戏" width="320" /></td><td><img src="docs/screenshots/room-list.png" alt="选择附近房间" width="320" /></td></tr>
   <tr><td align="center"><b>房主开始游戏</b></td><td align="center"><b>加入者等待开局</b></td></tr>
   <tr><td><img src="docs/screenshots/host-ready.png" alt="房主等待好友准备完成" width="320" /></td><td><img src="docs/screenshots/joined-ready.png" alt="双方完成游戏核对" width="320" /></td></tr>
   <tr><td align="center" colspan="2"><b>仅组网连接完成</b></td></tr>
-  <tr><td colspan="2" align="center"><img src="docs/screenshots/network-connected.png" alt="连接完成后保持网络并返回系统" width="640" /></td></tr>
+  <tr><td colspan="2" align="center"><img src="docs/screenshots/network-connected.png" alt="连接完成后保持网络并返回首页" width="640" /></td></tr>
 </table>
 
 </details>

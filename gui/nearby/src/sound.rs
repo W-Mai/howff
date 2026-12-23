@@ -7,8 +7,11 @@ use mirui::app::{App, RendererFactory};
 use mirui::audio::{AudioHandle, AudioOutputState, CueId};
 use mirui::prelude::model;
 use mirui::surface::Surface;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 const NAVIGATION_INTERVAL_MS: u64 = 65;
 const ACTION_INTERVAL_MS: u64 = 120;
@@ -37,6 +40,26 @@ pub enum Cue {
     UnlockTap2,
     UnlockTap3,
     Unlock,
+    DockContact,
+    DockLatch,
+    DockPower,
+    DockUnlock,
+    DockPop,
+    DockReturn,
+    DockClip,
+    DockGrip,
+    DockLift,
+    DockGlide,
+    DockUnclip,
+    DockFlip,
+    Page,
+    Key,
+    Toggle,
+    Pause,
+    Resume,
+    Save,
+    Load,
+    Charge,
 }
 
 #[cfg(target_os = "linux")]
@@ -49,6 +72,7 @@ impl From<crate::launcher::power::Tone> for Cue {
             Tone::Tap(2) => Self::UnlockTap2,
             Tone::Tap(_) => Self::UnlockTap3,
             Tone::Open => Self::Unlock,
+            Tone::Charge => Self::Charge,
         }
     }
 }
@@ -80,17 +104,34 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> SoundP
     preferences
 }
 
+fn audible(audio: &AudioHandle) -> bool {
+    audio.state().is_some_and(|state| {
+        state.output == AudioOutputState::Ready && !state.muted && state.master_gain != 0
+    })
+}
+
+fn enqueue(audio: &AudioHandle, cue: Cue) -> bool {
+    if !audible(audio) {
+        return false;
+    }
+    audio.stop(Cue::Focus.id());
+    audio.stop(cue.id());
+    if !audio.play(cue.id()) {
+        return false;
+    }
+    for &id in bank::layers(cue) {
+        audio.stop(id);
+        audio.play(id);
+    }
+    for &tone in bank::resonance(cue) {
+        audio.tone(tone);
+    }
+    true
+}
+
 pub(crate) fn play(audio: &AudioHandle, cue: Option<Cue>) {
     if let Some(cue) = cue {
-        if !audio
-            .state()
-            .is_some_and(|state| state.output == AudioOutputState::Ready && !state.muted)
-        {
-            return;
-        }
-        audio.stop(Cue::Focus.id());
-        audio.stop(cue.id());
-        audio.play(cue.id());
+        enqueue(audio, cue);
     }
 }
 
@@ -140,6 +181,10 @@ impl SoundState {
             self.pending = Some(Cue::Focus);
         }
     }
+    pub fn key_pressed(&mut self) {
+        self.pending = Some(Cue::Key);
+    }
+
     pub fn invalid_input(&mut self) {
         self.pending = Some(Cue::Error);
     }
@@ -153,6 +198,62 @@ impl SoundState {
     fn take_sound(&mut self) -> Option<Cue> {
         self.pending.take()
     }
+}
+
+// AudioPlugin drains queued commands in pre_render. Start the tail clock
+// after that frame, even if rendering the cartridge took longer than usual.
+pub(crate) struct LaunchChime {
+    queued: Rc<Cell<bool>>,
+    until: Option<Instant>,
+    audio: AudioHandle,
+}
+
+impl LaunchChime {
+    pub(crate) fn after_frame(&mut self, inserting: bool, now: Instant) -> bool {
+        let queued = self.queued.take();
+        if !inserting || !audible(&self.audio) {
+            self.until = None;
+        } else if queued {
+            // Allow for SDL callback and output buffering at 48 kHz.
+            const OUTPUT_MARGIN_MS: u64 = 40;
+            self.until = Some(
+                now + Duration::from_millis(bank::duration_ms(Cue::DockPower) + OUTPUT_MARGIN_MS),
+            );
+        }
+        self.until.is_none_or(|end| now >= end)
+    }
+}
+
+pub(crate) fn bind_transport(
+    launcher: &crate::launcher::LauncherHandle,
+    audio: AudioHandle,
+) -> Result<LaunchChime, String> {
+    use crate::launcher::transport::Stroke;
+    let chime = LaunchChime {
+        queued: Rc::default(),
+        until: None,
+        audio: audio.clone(),
+    };
+    let queued = chime.queued.clone();
+    launcher
+        .on_effect(move |stroke: &Stroke| {
+            let cue = match stroke {
+                Stroke::Grip => Cue::DockGrip,
+                Stroke::Clip => Cue::DockClip,
+                Stroke::Unclip => Cue::DockUnclip,
+                Stroke::Contact => Cue::DockContact,
+                Stroke::Latch => Cue::DockLatch,
+                Stroke::Power => Cue::DockPower,
+                Stroke::Unlock => Cue::DockUnlock,
+                Stroke::Pop => Cue::DockPop,
+                Stroke::Return => Cue::DockReturn,
+            };
+            if enqueue(&audio, cue) && cue == Cue::DockPower {
+                queued.set(true);
+            }
+        })
+        .map_err(|error| format!("Cartridge feedback: {error:?}"))?;
+    Ok(chime)
 }
 
 pub fn register<B: Surface, F: RendererFactory<B>>(
@@ -169,7 +270,7 @@ pub fn register<B: Surface, F: RendererFactory<B>>(
 #[cfg(all(target_os = "linux", feature = "sound"))]
 pub fn probe() -> Result<(), String> {
     let mut app = App::headless(1, 1);
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     app.spawn_root().id();
     install(&mut app);
     let audio = app.audio().ok_or("Audio plugin is unavailable")?;
@@ -191,6 +292,7 @@ pub fn probe() -> Result<(), String> {
 #[derive(Default)]
 struct Feedback {
     navigation_at: Option<u64>,
+    page_requested: bool,
     last_focus: Option<u64>,
     last_action: Option<u64>,
     seen_rooms: BTreeSet<String>,
@@ -255,10 +357,20 @@ impl Feedback {
         ) {
             if !view.busy {
                 self.navigation_at = Some(now);
+                self.page_requested = matches!(action, Action::PageUp | Action::PageDown);
             }
             return None;
         }
         let cue = match action {
+            Action::Confirm
+                if view
+                    .launcher
+                    .wifi
+                    .as_ref()
+                    .is_some_and(|wifi| wifi.page.keyboard()) =>
+            {
+                Some(Cue::Key)
+            }
             Action::Confirm
                 if view
                     .launcher
@@ -280,11 +392,13 @@ impl Feedback {
             }
             Action::Confirm if view.launcher.enabled && !view.launcher.overlay.is_empty() => view
                 .launcher
-                .items
-                .get(view.launcher.selected)
-                .filter(|item| item.enabled() && !view.busy)
-                .filter(|item| item.action != crate::model::MenuAction::CycleTheme)
-                .map(|_| Cue::Confirm),
+                .selected_action()
+                .filter(|action| !view.busy && *action != crate::model::MenuAction::CycleTheme)
+                .map(|action| match action {
+                    crate::model::MenuAction::Play => Cue::DockGrip,
+                    crate::model::MenuAction::ToggleSound => Cue::Toggle,
+                    _ => Cue::Confirm,
+                }),
             Action::Auxiliary
             | Action::Start
             | Action::Refresh
@@ -295,7 +409,7 @@ impl Feedback {
                 Some(Cue::Confirm)
             }
             Action::Confirm if view.page == Page::Games && view.library.keyboard && !view.busy => {
-                Some(Cue::Confirm)
+                Some(Cue::Key)
             }
             Action::Back if view.page != Page::Leaving => Some(Cue::Back),
             Action::Theme if view.can_switch_theme() => Some(Cue::Confirm),
@@ -314,7 +428,11 @@ impl Feedback {
                         .get(view.selected)
                         .is_some_and(|row| row.available) =>
                 {
-                    Some(Cue::Confirm)
+                    Some(if view.launcher.enabled && !view.launcher.key.is_empty() {
+                        Cue::DockFlip
+                    } else {
+                        Cue::Confirm
+                    })
                 }
                 Page::Rooms | Page::Lobby
                     if view
@@ -336,7 +454,12 @@ impl Feedback {
             },
             _ => None,
         };
-        if cue.is_some() && elapsed(self.last_action, now, ACTION_INTERVAL_MS) {
+        let interval = if cue == Some(Cue::Key) {
+            NAVIGATION_INTERVAL_MS
+        } else {
+            ACTION_INTERVAL_MS
+        };
+        if cue.is_some() && elapsed(self.last_action, now, interval) {
             self.last_action = Some(now);
             cue
         } else {
@@ -454,12 +577,70 @@ impl Feedback {
         {
             self.last_focus = Some(now);
             self.navigation_at = None;
-            return Some(Cue::Focus);
+            let shelf = |view: &View| {
+                view.page == Page::Games
+                    && view.library.kind == crate::model::LibraryKind::Favorites
+                    && view.launcher.overlay.is_empty()
+                    && view.library.position > 0
+            };
+            let page_changed = next.library.shelf == howff_menu::shelf::Presentation::Grid
+                && shelf(old)
+                && shelf(next)
+                && old.library.position.saturating_sub(old.selected)
+                    != next.library.position.saturating_sub(next.selected);
+            return Some(if page_changed || self.page_requested {
+                Cue::Page
+            } else {
+                Cue::Focus
+            });
         }
         None
     }
 }
 
+#[cfg(test)]
+const IDS: &[Cue] = &[
+    Cue::Focus,
+    Cue::Confirm,
+    Cue::Back,
+    Cue::Refresh,
+    Cue::RoomFound,
+    Cue::JoinRequest,
+    Cue::Ready,
+    Cue::RelaySend,
+    Cue::Error,
+    Cue::Restored,
+    Cue::RoomOpened,
+    Cue::PeerLost,
+    Cue::LabelOn,
+    Cue::LabelOff,
+    Cue::RelayCatch,
+    Cue::Lock,
+    Cue::UnlockTap1,
+    Cue::UnlockTap2,
+    Cue::UnlockTap3,
+    Cue::Unlock,
+    Cue::DockContact,
+    Cue::DockLatch,
+    Cue::DockPower,
+    Cue::DockUnlock,
+    Cue::DockPop,
+    Cue::DockReturn,
+    Cue::DockClip,
+    Cue::DockGrip,
+    Cue::DockLift,
+    Cue::DockGlide,
+    Cue::DockUnclip,
+    Cue::DockFlip,
+    Cue::Page,
+    Cue::Key,
+    Cue::Toggle,
+    Cue::Pause,
+    Cue::Resume,
+    Cue::Save,
+    Cue::Load,
+    Cue::Charge,
+];
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,20 +690,35 @@ mod tests {
 
     #[test]
     fn all_cues_are_finite_nonzero_and_unclipped() {
-        assert_eq!(bank::BANK.cues().len(), Cue::Unlock as usize + 1);
+        let mut tracks = BTreeSet::new();
+        for &cue in IDS {
+            for id in std::iter::once(cue.id()).chain(bank::layers(cue).iter().copied()) {
+                assert!(tracks.insert(id.get()));
+                assert!(bank::BANK.cue(id).is_some());
+            }
+        }
+        assert_eq!(tracks.len(), bank::BANK.cues().len());
         for cue in bank::BANK.cues() {
-            let mut mixer = AudioMixer::<4>::new(&bank::BANK, 48_000).unwrap();
+            // A score has one playhead. Concurrent notes need separate mixer voices.
+            assert!(
+                cue.score.notes.windows(2).all(|pair| {
+                    pair[0].start_ticks + pair[0].duration_ticks <= pair[1].start_ticks
+                }),
+                "overlapping notes in {:?}",
+                cue.id
+            );
+            let mut mixer = AudioMixer::<8>::new(&bank::BANK, 48_000).unwrap();
             mixer
                 .apply(AudioCommand::Play {
                     cue: cue.id,
                     gain: 255,
                 })
                 .unwrap();
-            let mut pcm = vec![0; 24_000];
+            let mut pcm = vec![0; 32_000];
             mixer.render_mono(&mut pcm);
             assert!(pcm.iter().any(|sample| *sample != 0));
             assert!(pcm.iter().all(|sample| sample.unsigned_abs() < 30_000));
-            assert!(pcm[16_800..].iter().all(|sample| *sample == 0));
+            assert!(pcm[30_000..].iter().all(|sample| *sample == 0));
             assert_eq!(mixer.active_voice_count(), 0);
         }
     }

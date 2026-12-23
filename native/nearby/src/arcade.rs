@@ -192,6 +192,10 @@ fn probe(scope: &Scope<'_>, context: &Context, settings: &Settings) -> Result<()
 }
 
 pub fn host(state: &State, original: &Context) -> Result<(Context, Settings)> {
+    if original.room_checkpoint.is_some() {
+        // An explicit shared save must never fall back to a different core.
+        return Ok((original.clone(), client(state, original)?));
+    }
     select(&Scope::room(state), original)
 }
 

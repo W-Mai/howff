@@ -9,13 +9,13 @@ pub const SETTINGS: &str = howff_platform::arkos::application::THEME.as_str();
 pub(crate) mod actor {
     use mirui::prelude::ColorToken;
 
-    pub const HOST: ColorToken = ColorToken::Custom("actor-host");
-    pub const HOST_LIGHT: ColorToken = ColorToken::Custom("actor-host-light");
-    pub const GUEST: ColorToken = ColorToken::Custom("actor-guest");
-    pub const GUEST_LIGHT: ColorToken = ColorToken::Custom("actor-guest-light");
-    pub const SKIN: ColorToken = ColorToken::Custom("actor-skin");
-    pub const BOOTS: ColorToken = ColorToken::Custom("actor-boots");
-    pub const PACK: ColorToken = ColorToken::Custom("actor-pack");
+    pub const HOST: ColorToken = ColorToken::custom("actor-host");
+    pub const HOST_LIGHT: ColorToken = ColorToken::custom("actor-host-light");
+    pub const GUEST: ColorToken = ColorToken::custom("actor-guest");
+    pub const GUEST_LIGHT: ColorToken = ColorToken::custom("actor-guest-light");
+    pub const SKIN: ColorToken = ColorToken::custom("actor-skin");
+    pub const BOOTS: ColorToken = ColorToken::custom("actor-boots");
+    pub const PACK: ColorToken = ColorToken::custom("actor-pack");
 
     // Player identity colors stay consistent across palettes.
     pub const COLORS: [(ColorToken, u32); 7] = [
@@ -100,11 +100,11 @@ impl Palette {
                 0xd8d1bf, 0xaca594, 0x25272a, 0x171819,
             ],
             Self::Sunset => [
-                0xefe3c8, 0x302c27, 0xab442c, 0xddd0af, 0xb9a88b, 0x75644e, 0xbb5034, 0x995b37,
-                0xdcc6a0, 0xba9e7b, 0x38322b, 0xfff4dc,
+                0x301d31, 0xffefdb, 0xffae66, 0x513045, 0x896078, 0xe3b9b7, 0xffb367, 0xdc7253,
+                0x743955, 0x99536a, 0x231528, 0x28172b,
             ],
             Self::Night => [
-                0x232528, 0xf1ecdf, 0xff8c63, 0x35373a, 0x595b5d, 0xb5b6ae, 0xff8c63, 0xde8760,
+                0x161b27, 0xf1ecdf, 0xff8855, 0x292f3d, 0x505969, 0xbcc6d3, 0xff8c63, 0xde8760,
                 0x414145, 0x646268, 0x151719, 0x202226,
             ],
         };
@@ -115,11 +115,11 @@ impl Palette {
             SurfaceVariant,
             Outline,
             OnSurfaceVariant,
-            Custom("gold"),
-            Custom("clay"),
-            Custom("sky"),
-            Custom("hill"),
-            Custom("deep"),
+            ColorToken::custom("gold"),
+            ColorToken::custom("clay"),
+            ColorToken::custom("sky"),
+            ColorToken::custom("hill"),
+            ColorToken::custom("deep"),
             OnPrimary,
         ];
         let mut theme = Theme::light().with_info(ThemeInfo::new(self.id(), self.id(), ""));
@@ -129,16 +129,19 @@ impl Palette {
                 Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
             );
         }
-        theme.set(Custom("header-text"), theme.resolve(OnSurface));
-        theme.set(Custom("header-detail"), theme.resolve(OnSurfaceVariant));
+        theme.set(ColorToken::custom("header-text"), theme.resolve(OnSurface));
+        theme.set(
+            ColorToken::custom("header-detail"),
+            theme.resolve(OnSurfaceVariant),
+        );
         let dialog = match self {
             Self::Forest => [0xf4f0e7, 0x665f52],
-            Self::Sunset => [0xf7edd5, 0x77674d],
+            Self::Sunset => [0x41283b, 0x1e1020],
             Self::Night => [0x2b2d30, 0x151719],
         };
         for (name, rgb) in ["dialog-surface", "dialog-shadow"].into_iter().zip(dialog) {
             theme.set(
-                Custom(name),
+                ColorToken::custom(name),
                 Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
             );
         }
@@ -152,32 +155,51 @@ impl Palette {
             .zip(material)
         {
             theme.set(
-                Custom(name),
+                ColorToken::custom(name),
                 Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
             );
         }
-        let (body, rim, recess, trim, tray, shadow, opacity) = match self {
-            Self::Forest => (
-                0x625b53, 0x938679, 0x4b453e, 0xc1ad95, 0xe7e1d6, 0x514638, 78,
-            ),
-            Self::Sunset => (
-                0x624b3c, 0xa18364, 0x49362c, 0xd1a77d, 0xe9dbbc, 0x5e432d, 88,
-            ),
-            Self::Night => (
-                0x444952, 0x737d8a, 0x2c3038, 0xa4b0c1, 0x2b2e34, 0x11151d, 158,
-            ),
+        let [
+            body,
+            rim,
+            recess,
+            trim,
+            ticket,
+            ink,
+            shadow,
+            ridge,
+            shore,
+            sun,
+        ] = match self {
+            Self::Forest => [
+                0xd4c9b7, 0xfff8e9, 0x716050, 0xffc061, 0xe7decc, 0x342d26, 0x574432, 0xdcd4c2,
+                0xc7bba6, 0xe7a660,
+            ],
+            Self::Sunset => [
+                0x653d51, 0xbb7883, 0x261627, 0xffc174, 0x482738, 0xffecda, 0x140b1b, 0x854057,
+                0x532c48, 0xffb264,
+            ],
+            Self::Night => [
+                0x414854, 0x818b98, 0x11151e, 0xf6c080, 0x292e38, 0xeee9df, 0x060810, 0x28344d,
+                0x202837, 0xe9dfba,
+            ],
         };
+        let opacity = if self == Self::Forest { 84 } else { 170 };
         for (token, rgb, alpha) in [
             ("cartridge-body", body, 255),
             ("cartridge-rim", rim, 255),
             ("cartridge-recess", recess, 255),
             ("cartridge-trim", trim, 255),
-            ("cartridge-tray", tray, 255),
+            ("ticket", ticket, 255),
+            ("ticket-text", ink, 255),
+            ("ridge", ridge, 255),
+            ("shore", shore, 255),
+            ("sun", sun, 255),
             ("cartridge-shadow", shadow, opacity),
             ("cartridge-penumbra", shadow, opacity / 2),
         ] {
             theme.set(
-                Custom(token),
+                ColorToken::custom(token),
                 Color::rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, alpha),
             );
         }

@@ -30,9 +30,6 @@ impl ShelfSnapshot {
     }
 }
 
-#[component]
-pub(super) struct ShelfSource;
-
 pub(super) struct Runtime {
     pub model: ShelfSnapshotHandle,
     controller: Rc<RefCell<Controller>>,
@@ -55,13 +52,14 @@ struct RowStamp {
     favorite: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct FrameStamp {
     theme: mirui::ui::theme::ThemeId,
     physical: (u16, u16),
     logical: (u16, u16),
     height: Fixed,
     plan: super::shelf::Plan,
+    rack: Option<super::rack::Index>,
     pages: (usize, usize, usize),
     cards: super::motion::Frame,
     selected: Option<usize>,
@@ -156,11 +154,12 @@ fn frame_stamp<B: Surface, F: RendererFactory<B>>(app: &App<B, F>) -> Option<Fra
     let shelf = &display.shelf;
     let viewport = app.backend.viewport();
     Some(FrameStamp {
-        theme: app.theme().id(),
+        theme: app.theme().id().clone(),
         physical: viewport.physical_size(),
         logical: viewport.logical_size(),
         height: display.deck.height(),
         plan: shelf.shelf().plan(),
+        rack: shelf.shelf().rack().then(|| shelf.shelf().rack_index()),
         pages: shelf.shelf().pages(),
         cards: shelf.card_motion(),
         selected: shelf.selected(),
@@ -196,7 +195,7 @@ fn stamp<B: Surface, F: RendererFactory<B>>(app: &App<B, F>) -> Option<Stamp> {
 }
 
 fn matches_stamp<B: Surface, F: RendererFactory<B>>(app: &App<B, F>, stamp: &Stamp) -> bool {
-    if frame_stamp(app) != Some(stamp.frame) {
+    if frame_stamp(app).as_ref() != Some(&stamp.frame) {
         return false;
     }
     app.world
@@ -261,6 +260,26 @@ impl Controller {
         };
         if !wanted(app) {
             self.resuming |= self.model.hidden();
+            // Keep the departing strip on its original page while the live
+            // shelf handles the next Back. The two layers have separate clocks.
+            if let Some(token) = self.model.token()
+                && let Some(display) = app.world.resource::<DisplayRuntime>()
+                && display.deck.layer() == deck::Layer::Shelf
+                && display.deck.expansion() >= deck::STRIP_START
+                && self.held.as_ref().is_some_and(|image| {
+                    let frame = &image.stamp.frame;
+                    let viewport = app.backend.viewport();
+                    frame.theme == *app.theme().id()
+                        && frame.physical == viewport.physical_size()
+                        && frame.logical == viewport.logical_size()
+                        && frame.height == display.deck.height()
+                })
+            {
+                if self.model.paused() {
+                    self.model.publish(true, false, Some(token));
+                }
+                return;
+            }
             self.unpublish();
             if let Some(capture) = self.capturing.take() {
                 capture.release(app);
@@ -310,6 +329,15 @@ impl Controller {
     }
 
     fn after<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>) {
+        if self.model.hidden()
+            && !self.model.paused()
+            && app
+                .world
+                .resource::<DisplayRuntime>()
+                .is_some_and(|display| display.deck.expansion() < deck::STRIP_START)
+        {
+            self.unpublish();
+        }
         if let Some(textures) = app.world.resource::<ResourceManager<Texture<'static>>>() {
             for image in self.retired.drain(..) {
                 textures.remove_token(&texture_token(image.revision));
@@ -381,8 +409,10 @@ mod tests {
     #[test]
     fn shelf_summary_includes_rows_beyond_the_old_eight_item_window() {
         let surface = FramebufSurface::with_format(640, 900, ColorFormat::RGBA8888, |_, _| {});
-        let mut app = App::new(surface);
-        app.with_default_widgets().with_default_systems();
+        let mut app = App::builder(surface)
+            .with_config(crate::render::APP_CONFIG)
+            .build();
+        app.with_default_systems();
         super::super::install(&mut app).unwrap();
         let mut home = View {
             page: Page::Games,
@@ -411,15 +441,17 @@ mod tests {
             .unwrap()
             .shelf
             .present(&home);
-        assert!(frame_stamp(&app) == Some(original.frame));
+        assert!(frame_stamp(&app).as_ref() == Some(&original.frame));
         assert!(!matches_stamp(&app, &original));
     }
 
     #[test]
     fn unchanged_library_round_trips_reuse_the_prepared_shelf() {
         let surface = FramebufSurface::with_format(480, 320, ColorFormat::RGBA8888, |_, _| {});
-        let mut app = App::new(surface);
-        app.with_default_widgets().with_default_systems();
+        let mut app = App::builder(surface)
+            .with_config(crate::render::APP_CONFIG)
+            .build();
+        app.with_default_systems();
         super::super::install(&mut app).unwrap();
         let mut home = View {
             page: Page::Games,
@@ -479,8 +511,10 @@ mod tests {
     fn unavailable_prepared_outputs_keep_the_shelf_live_without_render_reentry() {
         for missing in [true, false] {
             let surface = FramebufSurface::with_format(640, 480, ColorFormat::RGBA8888, |_, _| {});
-            let mut app = App::new(surface);
-            app.with_default_widgets().with_default_systems();
+            let mut app = App::builder(surface)
+                .with_config(crate::render::APP_CONFIG)
+                .build();
+            app.with_default_systems();
             super::super::install(&mut app).unwrap();
             let renders = Rc::new(Cell::new(0));
             app.add_plugin(RenderCount(renders.clone()));

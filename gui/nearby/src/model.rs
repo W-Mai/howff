@@ -178,6 +178,8 @@ pub struct NetworkPeer {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_count: Option<usize>,
     #[serde(default)]
     pub artwork: String,
     #[serde(default)]
@@ -218,6 +220,7 @@ impl View {
 impl Default for GameRow {
     fn default() -> Self {
         Self {
+            game_count: None,
             artwork: String::new(),
             favorite: false,
             icon: String::new(),
@@ -307,6 +310,7 @@ pub enum LibraryKind {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct LibraryView {
+    pub shelf: howff_menu::shelf::Presentation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub favorite_change: Option<howff_menu::FavoriteChange>,
     pub kind: LibraryKind,
@@ -323,6 +327,12 @@ pub struct LibraryView {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct LauncherView {
+    pub inserting: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub transport_key: String,
+    pub returning: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub photo: Option<howff_menu::saves::Photograph>,
     pub enabled: bool,
     pub tab: usize,
     pub navigation: bool,

@@ -2,6 +2,7 @@
 """Compile captured mirui scenes into a self-contained animated SVG."""
 
 import argparse
+import base64
 from collections import Counter
 from difflib import SequenceMatcher
 from html import escape
@@ -108,10 +109,10 @@ class Svg:
         changes = [0] + [i for i in range(1, self.count) if active[i] != active[i - 1]]
         return self.css(
             "".join(
-                f"{num(i * 100 / self.count)}%{{display:{'inline' if active[i] else 'none'};animation-timing-function:steps(1,end)}}"
+                f"{num(i * 100 / self.count)}%{{display:{'inline' if active[i] else 'none'};opacity:1;animation-timing-function:steps(1,end)}}"
                 for i in changes
             )
-            + f"100%{{display:{'inline' if active[-1] else 'none'}}}"
+            + f"100%{{display:{'inline' if active[-1] else 'none'};opacity:1}}"
         )
 
     def track(self, name, values, start):
@@ -353,7 +354,9 @@ class Svg:
                 # shared document-time animation continues to advance.
                 # The initial presentation value must stay inline so Chrome
                 # starts the display animation, including inside use trees.
-                body = f'<g display="inline" class="{self.gate(active)}">{body}</g>'
+                # Readers without CSS animation should see only the opening shot.
+                opacity = int(active[0])
+                body = f'<g display="inline" opacity="{opacity}" class="{self.gate(active)}">{body}</g>'
             output.append(body)
         return "".join(output)
 
@@ -362,6 +365,8 @@ class Svg:
             kind = item["kind"]
             if kind == "path":
                 body = f"<path {attributes({k: v for k, v in item.items() if k != 'kind'})}/>"
+            elif kind == "panel":
+                body = f'<image width="640" height="480" href="data:image/png;base64,{item["png"]}"/>'
             elif kind == "glyph":
                 body = "".join(f"<path {attributes(p)}/>" for p in item["paths"])
             elif kind == "text":
@@ -436,6 +441,20 @@ def main():
             check=True,
         )
     capture = json.loads((args.frames / "scenes.json").read_text())
+    # Reuse each native screen across the device motion samples.
+    images = {}
+    for index, frame in enumerate(capture["frames"]):
+        for side in ("host", "guest"):
+            # Use the settled shelf for the poster and the opening hold.
+            name = capture["frames"][max(index, min(20, len(capture["frames"]) - 1))][side]
+            if isinstance(name, str):
+                if name not in images:
+                    data = (args.frames / Path(name).name).read_bytes()
+                    images[name] = len(capture["definitions"])
+                    capture["definitions"].append(
+                        {"kind": "panel", "png": base64.b64encode(data).decode("ascii")}
+                    )
+                frame[side] = [{"tag": "use", "ref": images[name]}]
     svg = Svg(capture)
     document = svg.build()
     args.output.parent.mkdir(parents=True, exist_ok=True)

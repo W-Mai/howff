@@ -189,7 +189,7 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for Response {
         if sample.outcome == TimingOutcome::Failed && interactions() {
             record(
                 "frame_failed",
-                json!({"wall_ns": sample.wall_nanos, "accepted": sample.accepted_submissions}),
+                json!({"wall_ns": sample.wall_ns, "accepted": sample.accepted_submissions}),
             );
         }
         if sample.accepted_submissions == 0 || sample.outcome != TimingOutcome::Completed {
@@ -256,12 +256,12 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for Response {
                     "layer":format!("{:?}",frame.layer),"panel":frame.panel.to_f32(),
                     "popup":launcher.popup().progress().to_f32(),
                     "arrival":launcher.popup().arrival().to_f32(),
-                    "focus":focus,"wall_ns":sample.wall_nanos,"cpu_ns":sample.thread_cpu_nanos,
+                    "focus":focus,"wall_ns":sample.wall_ns,"cpu_ns":sample.thread_cpu_ns,
                     "accepted":sample.accepted_submissions,"instrumented":sample.instrumented,
                     "phases_ns":{
-                        "input":sample.phases.input_nanos(),"systems":sample.phases.systems_nanos(),
-                        "layout":sample.phases.layout_nanos(),"render":sample.phases.render_nanos(),
-                        "flush":sample.phases.flush_nanos(),"seed":sample.phases.seed_prev_nanos()
+                        "input":sample.phases.input_ns(),"systems":sample.phases.systems_ns(),
+                        "layout":sample.phases.layout_ns(),"render":sample.phases.render_ns(),
+                        "flush":sample.phases.flush_ns(),"seed":sample.phases.seed_prev_ns()
                     }
                 }),
             );

@@ -2,6 +2,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -131,8 +133,26 @@ static void howff_control_state(void)
    char path[PATH_MAX_LENGTH];
    struct stat info;
    bool exists;
-   if (howff_control_paired || !howff_control_input.panel || slot < -1 || slot > 999
-         || *howff_control_load_path || !runloop_get_savestate_path(path, sizeof(path), slot))
+   if (howff_control_paired || !howff_control_input.panel || slot < -3 || slot > 999
+         || *howff_control_load_path)
+   {
+      howff_control_state_result(id, false);
+      return;
+   }
+   if (slot < -1)
+   {
+      /* The guard resolves history order to a verified physical generation. */
+      int n;
+      const char *dir = getenv("HOWFF_CHECKPOINT_DIR");
+      if (data[0] != 'L' || !dir || dir[0] != '/'
+            || (n = snprintf(path, sizeof(path), "%s/%d.state", dir, -2 - slot)) < 0
+            || (size_t)n >= sizeof(path))
+      {
+         howff_control_state_result(id, false);
+         return;
+      }
+   }
+   else if (!runloop_get_savestate_path(path, sizeof(path), slot))
    {
       howff_control_state_result(id, false);
       return;
@@ -144,7 +164,7 @@ static void howff_control_state(void)
       howff_control_state_result(id, slot >= 0 && howff_write_state(path));
    else
    {
-      if (exists && content_load_state(path, false, false))
+      if (exists && howff_load_slot(path, false, false, slot))
       {
          strlcpy(howff_control_load_path, path, sizeof(howff_control_load_path));
          howff_control_load_id = id;

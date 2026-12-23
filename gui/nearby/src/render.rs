@@ -1,6 +1,7 @@
 use crate::model::View;
 use copy::loading;
 use mirui::app::RendererFactory;
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::surface::Surface;
 use mirui::ui::widgets::page_view;
@@ -9,7 +10,8 @@ use style::{ACCENT_DIM, BACKGROUND, Metrics};
 
 // Keep the full-window launcher snapshot and the modal's live output resident
 // alongside the shelf's cached artwork and the renderer's shared workspace.
-const WIDGET_OUTPUT_BUDGET: usize = 16 * 1024 * 1024;
+pub(crate) const APP_CONFIG: mirui::app::AppConfig =
+    mirui::app::AppConfig::desktop().with_offscreen_pool_budget(16 * 1024 * 1024);
 
 mod actions_damage;
 mod actor;
@@ -46,6 +48,7 @@ mod pages;
 mod pixel;
 #[cfg(any(target_os = "linux", test))]
 mod power;
+mod rack;
 mod reading;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod response;
@@ -60,6 +63,7 @@ mod state;
 mod static_snapshot;
 mod style;
 mod suspension;
+mod vista;
 mod widgets;
 mod wifi;
 
@@ -82,17 +86,23 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> Result
     #[cfg(any(target_os = "linux", test))]
     response::install(app);
     app.with_theme(crate::theme::Palette::default().theme());
-    app.with_offscreen_pool_budget(WIDGET_OUTPUT_BUDGET);
     app.with_widget(page_view::view::<PageKey>());
     app.with_widget(page_view::view::<deferred::Pane>());
     app.with_widget(selection::target::view());
     app.with_widget(selection::frame::view());
     app.with_widget(selection::outline::view());
+    app.with_widget(selection::cartridge_outline::view());
     app.with_widget(launcher::details_scroll::view());
     app.with_widget(material::panel_motion::view());
+    app.with_widget(rack::hinge::view());
     app.with_widget(material::measure_source::view());
+    app.with_widget(vista::scenic_detail::view());
     app.with_widget(cartridge::seat::view());
-    app.with_widget(cartridge::contacts::view());
+    app.with_widget(cartridge::housing::view());
+    app.with_widget(launcher::circuit::view());
+    app.with_widget(cartridge::hardware::view());
+    app.with_widget(cartridge::captured_plate::view());
+    app.with_widget(cartridge::captured_contacts::view());
     app.with_widget(consoles::console_icon::view());
     #[cfg(any(target_os = "linux", test))]
     app.with_widget(power::aperture::view());
@@ -113,7 +123,9 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> Result
     app.with_widget(pixel::session_sprite::view());
     app.with_widget(pixel::signal_sprite::view());
     app.with_widget(pixel::search_sprite::view());
+    app.with_widget(pixel::trim::view());
     app.with_widget(pixel::scenery::view());
+    app.with_widget(pixel::palette_wave::view());
     app.with_widget(cache::gpu_layer::view());
     font::install(app)?;
     discovery::install(app);
@@ -220,7 +232,10 @@ pub fn update(scene: &mut Scene, view: &View) -> Result<(), String> {
                 snapshot.launcher.tab = tab;
                 snapshot.launcher.navigation =
                     view.launcher.tab != tab || !view.launcher.overlay.is_empty();
-                state.present(&snapshot);
+                // A command on the other layer need not transact the same rows again.
+                if !state.read(|display| display.displays(&snapshot)) {
+                    state.present(&snapshot);
+                }
             } else if view.launcher.tab == tab {
                 state.present(view);
             }
@@ -243,13 +258,40 @@ pub fn cycle_theme<B: Surface, F: RendererFactory<B>>(
     if !scene.state.can_switch_theme() {
         return Ok(None);
     }
+    switch_palette(app, scene).map(Some)
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn switch_palette<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    scene: &Scene,
+) -> Result<crate::theme::Palette, String> {
     let settings = scene.state.settings();
+    let (width, height) = app.backend.viewport().logical_size();
+    let origin = app
+        .world
+        .query::<pixel::ActorSprite>()
+        .iter()
+        .find_map(|(node, _)| {
+            if mirui::ui::branch::is_effectively_hidden(&app.world, node) {
+                return None;
+            }
+            let rect = app.world.get::<mirui::ui::ComputedRect>(node)?.0;
+            Some(Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2))
+        })
+        .unwrap_or_else(|| {
+            Point::new(
+                Fixed::from_int(width as i32 / 2),
+                Fixed::from_int(height as i32 / 2),
+            )
+        });
     settings.cycle_theme();
     let palette = settings.palette();
     scene.shelf.shelf().clear_prepared_turn();
     app.set_theme(palette.theme())
         .map_err(|error| format!("Theme: {error:?}"))?;
-    Ok(Some(palette))
+    settings.spread(origin);
+    Ok(palette)
 }
 
 pub fn build<B: Surface, F: RendererFactory<B>>(
@@ -294,6 +336,11 @@ pub fn build<B: Surface, F: RendererFactory<B>>(
             root,
             composition::shell(state.clone(), metrics, view.launcher.enabled),
         );
+        if view.launcher.enabled {
+            let size = app.backend.viewport().logical_size();
+            app.compose(root, launcher::transport(state.launcher(), size, metrics));
+        }
+        app.compose(root, pixel::palette_layer(state.settings()));
         let room_display = if view.launcher.enabled {
             &scene.room
         } else {
@@ -359,24 +406,17 @@ pub fn draw<B: Surface, F: RendererFactory<B>>(
 mod tests;
 
 // Deterministic capture uses the same scheduler and clock contract as the device.
-thread_local! { static CAPTURE_TIME_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
-
-fn capture_time_ns() -> u64 {
-    CAPTURE_TIME_NS.with(std::cell::Cell::get)
-}
-
 pub fn paint_at<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
     now: u64,
 ) -> Result<(), String> {
-    CAPTURE_TIME_NS.with(|time| time.set(now * 1_000_000));
+    let now_ns = now.saturating_mul(1_000_000);
     if let Some(clock) = app.world.resource_mut::<mirui::ecs::MonoClock>() {
-        clock.clock = capture_time_ns;
+        clock.set_ns(now_ns);
     } else {
-        app.add_resource(mirui::ecs::MonoClock {
-            clock: capture_time_ns,
-            last_ns: 0,
-        });
+        let mut clock = mirui::ecs::MonoClock::manual(0);
+        clock.set_ns(now_ns);
+        app.add_resource(clock);
     }
     tick(app)
 }
@@ -415,7 +455,7 @@ pub fn now<B: Surface, F: RendererFactory<B>>(app: &App<B, F>) -> u64 {
         / 1_000_000
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 pub(crate) fn launcher<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
 ) -> crate::launcher::LauncherHandle {

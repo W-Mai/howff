@@ -15,7 +15,7 @@ use crate::session::{State, best, cmd, current, live_peer, task};
 use crate::system::{Lock, mkdir, monotonic, private_write, read, write};
 use crate::{Result, require};
 
-fn account() -> Result<(u32, u32)> {
+pub(crate) fn account() -> Result<(u32, u32)> {
     let value = cmd(&["getent", "passwd", "ark"])?;
     let fields: Vec<_> = value.split(':').collect();
     require(
@@ -24,7 +24,7 @@ fn account() -> Result<(u32, u32)> {
     )?;
     Ok((fields[2].parse()?, fields[3].parse()?))
 }
-fn chown(path: &Path, uid: u32, gid: u32) -> Result<()> {
+pub(crate) fn chown(path: &Path, uid: u32, gid: u32) -> Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let path = CString::new(path.as_os_str().as_bytes())?;
@@ -174,6 +174,13 @@ fn settings_for(context: &Context, multiplayer: bool) -> Result<Settings> {
         vec![],
     )?
     .settings();
+    effective_settings(context, multiplayer, resolved)
+}
+pub(crate) fn effective_settings(
+    context: &Context,
+    multiplayer: bool,
+    resolved: Settings,
+) -> Result<Settings> {
     let bytes = resolved.options;
     let options = if let Some(mode) = context.link_mode.filter(|_| multiplayer) {
         isolated(&String::from_utf8(bytes)?, mode.options()).into_bytes()
@@ -228,6 +235,15 @@ pub fn prepare(
         let path = directory.join(folder);
         mkdir(&path)?;
         chown(&path, uid, gid)?;
+    }
+    if state.role == "host"
+        && context.overlay_frontend
+        && let Err(error) = crate::saves::checkpoint::prepare_room(context, settings, &state.root())
+    {
+        if context.room_checkpoint.is_some() {
+            return Err(error);
+        }
+        let _ = crate::menu::log(serde_json::json!({"room_checkpoint_error":error.to_string()}));
     }
     let mut overrides = configuration(&directory, context.link_mode)?;
     if let Some(entry) = crate::owned_core::by_path(&context.core_path, &context.frontend) {
@@ -371,6 +387,9 @@ pub fn run(id: &str) -> Result<()> {
             "TERM=linux".into(),
         ];
         let launch = frontend_arguments(&context, &directory, state.role == "host");
+        if state.role == "host" && context.overlay_frontend {
+            args.extend(crate::saves::checkpoint::room_env(&context, &state.root())?);
+        }
         if context.overlay_frontend {
             args.extend([
                 crate::game_overlay::title_env(&context.title),

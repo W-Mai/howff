@@ -123,6 +123,38 @@ impl ResolvedSavePaths {
             _ => format!("{}{slot}", self.state.display()).into(),
         }
     }
+    pub(crate) fn state_files(&self) -> Result<Vec<(i32, PathBuf)>> {
+        let parent = self.state.parent().ok_or("存档目录缺失")?;
+        let stem = self
+            .state
+            .file_name()
+            .ok_or("存档名称缺失")?
+            .to_string_lossy();
+        let mut found = Vec::new();
+        if parent.is_dir() {
+            for entry in std::fs::read_dir(parent)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let Some(suffix) = name.to_str().and_then(|s| s.strip_prefix(stem.as_ref())) else {
+                    continue;
+                };
+                let slot = match suffix {
+                    "" => 0,
+                    ".auto" => -1,
+                    digits => match digits.parse::<i32>() {
+                        Ok(n @ 1..=999) => n,
+                        _ => continue,
+                    },
+                };
+                let path = entry.path();
+                if path == self.slot_path(slot) && path.is_file() {
+                    found.push((slot, path));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     pub fn facts(&self) -> Vec<Fact> {
         vec![
             Fact::new("SRAM 文件", self.sram.to_string_lossy()),

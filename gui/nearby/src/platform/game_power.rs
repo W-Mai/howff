@@ -5,6 +5,13 @@ use howff_platform::cpu::{CpuLimit, Limit};
 use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+mod still;
+
+pub(crate) const PHOTO_WIDTH: u32 = 256;
+pub(crate) const PHOTO_HEIGHT: u32 = 192;
+const PHOTO_BYTES: usize = (PHOTO_WIDTH * PHOTO_HEIGHT * 4) as usize;
+
 pub(super) struct Channel {
     process: Child,
     input: Option<ChildStdin>,
@@ -34,6 +41,15 @@ impl Channel {
             return Err(io::Error::other("Game power hardware declined the session"));
         }
         Ok(result)
+    }
+
+    pub(super) fn photo(&mut self) -> Option<image::RgbaImage> {
+        if !self.request(b'F').ok()? {
+            return None;
+        }
+        let mut pixels = vec![0; PHOTO_BYTES];
+        self.output.read_exact(&mut pixels).ok()?;
+        image::RgbaImage::from_raw(PHOTO_WIDTH, PHOTO_HEIGHT, pixels)
     }
 
     pub(super) fn request(&mut self, request: u8) -> io::Result<bool> {
@@ -115,6 +131,16 @@ pub(crate) fn worker() -> io::Result<()> {
         }
         let success = match request[0] {
             b'?' => true,
+            #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+            b'F' if !panel.blank => {
+                if let Some(frame) = still::read() {
+                    output.write_all(b"1")?;
+                    output.write_all(&frame)?;
+                    output.flush()?;
+                    continue;
+                }
+                false
+            }
             b'M' => match std::fs::read_to_string(&panel.brightness) {
                 Ok(value) => {
                     panel.level.get_or_insert(value);

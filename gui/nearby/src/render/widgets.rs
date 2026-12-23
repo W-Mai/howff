@@ -5,7 +5,7 @@ use super::{
 use TextAlign::Center;
 use TextField::Next;
 use mirui::prelude::*;
-use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextWrap};
+use mirui::ui::widgets::{ParagraphStyle, TextAlign, TextOverflow, TextWrap};
 
 pub(super) fn paragraph(align: TextAlign, lines: u16) -> ParagraphStyle {
     ParagraphStyle {
@@ -18,27 +18,64 @@ pub(super) fn paragraph(align: TextAlign, lines: u16) -> ParagraphStyle {
     }
 }
 
+#[component]
+pub(super) struct HoldBadge;
+
 #[compose]
 pub(super) fn hold_badge(attached: bool) -> Entity {
+    let ink = if attached { ON_ACCENT } else { SHELL_TEXT };
+    let paper = if attached { ACCENT } else { SHELL };
     ui! {
-        Text (
-            "长按 X 联机",
+        Row (
             width: Dimension::Content,
             height: 20,
             shrink: 0.0,
+            column_gap: 4,
+            align: AlignItems::Center,
+            bg_color: paper,
             padding: Padding {
-                left: 4.into(),
-                right: 4.into(),
+                left: 5.into(),
+                right: 5.into(),
                 ..Default::default()
-            },
-            font: font(BODY_SIZE),
-            font_size: BODY_SIZE,
-            text_color: if attached { ON_ACCENT } else { SHELL_TEXT },
-            bg_color: if attached { ACCENT } else { SHELL },
-            paragraph: paragraph(Center, 1)
+            }
         ) [
-            FONT_PAINT,
-        ]
+            HoldBadge,
+        ] {
+            Text (
+                "长按",
+                width: Dimension::Content,
+                height: 16,
+                font: font(BODY_SIZE),
+                font_size: BODY_SIZE,
+                text_color: ink,
+                paragraph: paragraph(Center, 1)
+            ) [
+                FONT_PAINT,
+            ]
+            Text (
+                "X",
+                width: 16,
+                height: 16,
+                font: font(BODY_SIZE),
+                font_size: BODY_SIZE,
+                text_color: paper,
+                bg_color: ink,
+                paragraph: paragraph(Center, 1)
+            ) [
+                FONT_PAINT,
+            ]
+            Text (
+                "联机",
+                width: Dimension::Content,
+                height: 16,
+                font: font(BODY_SIZE),
+                font_size: BODY_SIZE,
+                text_color: ink,
+                paragraph: paragraph(Center, 1)
+            ) [
+                FONT_PAINT,
+            ]
+        }
     }
 }
 

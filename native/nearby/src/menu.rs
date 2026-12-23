@@ -32,6 +32,7 @@ enum Event {
     Saves(howff_menu::saves::Request, f64),
     Physical(howff_menu::power::Input, f64),
     FrameReady,
+    Inserted,
     Eof,
     Status(u64, Value),
     Scan(u64, Value),
@@ -51,7 +52,8 @@ impl Event {
             | Self::Management(..)
             | Self::Configuration(..)
             | Self::Saves(..)
-            | Self::Physical(..) => true,
+            | Self::Physical(..)
+            | Self::Inserted => true,
             Self::FrameReady
             | Self::Eof
             | Self::Status(..)
@@ -213,6 +215,36 @@ impl MenuSession {
         let mut view = controller.view();
         view["preparing_netplay"] = true.into();
         self.present_launcher_busy(view, "正在准备联机")
+    }
+
+    pub fn launcher_play(
+        &mut self,
+        controller: &mut crate::launcher::Controller,
+        key: String,
+        message: &str,
+    ) -> Result<std::time::Instant> {
+        let mut view = controller.view();
+        let launcher = &mut view["launcher"];
+        launcher["inserting"] = true.into();
+        // Keep presentation identity separate from the disabled input target.
+        launcher["transport_key"] = key.into();
+        launcher["overlay"] = "".into();
+        launcher["overlay_kind"] = "".into();
+        launcher["confirmation"] = Value::Null;
+        self.present_launcher_busy(view, message)?;
+        // Allow for menu retirement, the cartridge stroke, the chime tail and a slow frame.
+        Ok(std::time::Instant::now() + Duration::from_millis(2700))
+    }
+
+    // Preparation runs concurrently. A missing UI acknowledgement cannot block play.
+    pub fn await_insertion(&self, deadline: std::time::Instant) {
+        while std::time::Instant::now() < deadline && !self.display.stopped() {
+            match self.display.receive() {
+                Ok(Some(Event::Inserted | Event::Eof))
+                | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                _ => {}
+            }
+        }
     }
 
     pub fn launcher_busy(
@@ -566,7 +598,8 @@ impl MenuSession {
                         flow.complete(&request, result, failed)
                     }
                     Ok(Some(
-                        Event::Prepared(_)
+                        Event::Inserted
+                        | Event::Prepared(_)
                         | Event::Searched(_)
                         | Event::ShelfLayout(_, _)
                         | Event::ListLayout(_, _)

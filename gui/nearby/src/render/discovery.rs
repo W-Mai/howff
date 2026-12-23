@@ -5,7 +5,7 @@ use mirui::prelude::*;
 use mirui::render::path::{PathCmd, PathStore};
 use mirui::text::TextPath;
 use mirui::ui::property::{Property, PropertyChange, prop};
-use mirui::ui::widgets::{Text, TextAlign::Center};
+use mirui::ui::widgets::TextAlign::Center;
 use mirui::ui::{Children, ComputedRect, OffscreenRender, Parent};
 use std::{cell::RefCell, rc::Rc};
 
@@ -302,7 +302,7 @@ fn animate(
     for path in retired.0.borrow_mut().drain(..) {
         let _ = store.remove(path);
     }
-    for (caption, parent) in captions {
+    for (mut caption, parent) in captions {
         let Some((stage, children)) = stages.get(parent.0) else {
             continue;
         };

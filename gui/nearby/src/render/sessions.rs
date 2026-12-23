@@ -12,7 +12,6 @@ use super::{
 use TextField::Headline;
 use mirui::prelude::*;
 use mirui::ui::OffscreenRender;
-use mirui::ui::widgets::Text;
 use mirui::ui::widgets::TextAlign::{Center, End, Start};
 
 #[compose]
@@ -262,13 +261,7 @@ fn network_action(state: model!(DisplayState), metrics: Metrics, index: usize) -
                 FocusTarget::fixed(index),
             ] {
                 caption (
-                    ${
-                        if index == 0 {
-                            state.host_button()
-                        } else {
-                            "断开组网".into()
-                        }
-                    },
+                    ${ if index == 0 { state.host_button() } else { "断开组网".into() } },
                     ${ if state.button_motion().at(index) >= Fixed::HALF { ON_ACCENT } else { FOREGROUND } },
                     TITLE_SIZE,
                     Center,

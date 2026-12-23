@@ -11,7 +11,6 @@ use super::{
 use crate::model::Page;
 use mirui::prelude::*;
 use mirui::ui::widgets::TextAlign::{End, Start};
-use mirui::ui::widgets::{Image, Text};
 
 #[compose]
 pub(super) fn header(view: PageKey, state: model!(DisplayState), metrics: Metrics) -> Entity {
@@ -20,7 +19,13 @@ pub(super) fn header(view: PageKey, state: model!(DisplayState), metrics: Metric
             height: metrics.header_height(),
             shrink: 0.0,
             padding: metrics.header_padding(),
-            bg_color: ${ if state.embedded() { SHELL } else { BACKGROUND } }
+            bg_color: ${
+                if state.embedded() {
+                    mirui::ui::theme::ThemedColor::from(SHELL)
+                } else {
+                    mirui::ui::theme::ThemedColor::from(Color::rgba(0, 0, 0, 0))
+                }
+            }
         ) [
             Section::Header,
         ] {
@@ -35,6 +40,7 @@ pub(super) fn header(view: PageKey, state: model!(DisplayState), metrics: Metric
 
 #[compose]
 fn product_header(view: PageKey, state: model!(DisplayState), metrics: Metrics) -> Entity {
+    let deck = res!(super::state::DisplayRuntime).with(|runtime| runtime.deck.clone());
     ui! {
         Row (
             width: Dimension::percent(100),
@@ -44,7 +50,25 @@ fn product_header(view: PageKey, state: model!(DisplayState), metrics: Metrics) 
             align: AlignItems::Center
         ) {
             brand_logo (metrics.logo_size())
-            brand_wordmark (HEADER_TEXT)
+            if ${
+                view.library == crate::model::LibraryKind::Favorites
+                    && deck.expansion() >= Fixed::HALF
+            } {
+                Text (
+                    "游戏库",
+                    width: Dimension::Content,
+                    height: Dimension::Content,
+                    shrink: 0.0,
+                    font: font(TITLE_SIZE),
+                    font_size: TITLE_SIZE,
+                    text_color: HEADER_TEXT,
+                    paragraph: paragraph(Start, 1)
+                ) [
+                    FONT_PAINT,
+                ]
+            } else {
+                brand_wordmark (HEADER_TEXT)
+            }
             header_context (state, metrics, false)
             if ${ state.network_connected() } {
                 Image (
@@ -174,10 +198,57 @@ pub(super) fn footer(view: PageKey, state: model!(DisplayState), metrics: Metric
             row_gap: metrics.control_gap()
         ) [
             Section::Footer,
-            GpuLayerCache,
         ] {
-            View (height: 1, shrink: 0.0, bg_color: DIVIDER)
-            footer_controls (view, state, metrics)
+            if ${ state.favorite_controls().is_some() } {
+                favorite_footer (state, metrics)
+            } else {
+                Column (grow: 1.0, row_gap: metrics.control_gap()) [
+                    GpuLayerCache,
+                ] {
+                    View (height: 1, shrink: 0.0, bg_color: DIVIDER)
+                    footer_controls (view, state, metrics)
+                }
+            }
+        }
+    }
+}
+
+#[compose]
+fn favorite_footer(state: model!(DisplayState), metrics: Metrics) -> Entity {
+    let inset = if metrics.compact { 4 } else { 12 };
+    ui! {
+        Row (
+            grow: 1.0,
+            min_width: 0,
+            justify: JustifyContent::SpaceBetween,
+            align: AlignItems::Center,
+            padding: Padding {
+                left: inset.into(),
+                right: inset.into(),
+                ..Default::default()
+            }
+        ) {
+            Row (align: AlignItems::Center, column_gap: 4) {
+                control_key ("A", metrics, true)
+                control_label (${ state.confirm() }, metrics)
+            }
+            walk [
+                ("B", "首页"),
+                ("X", "游玩"),
+                ("Y", "排序"),
+                ("SELECT", "联机"),
+                ("START", "设置"),
+            ]
+                .into_iter() with shortcut {
+                Row (
+                    visible: ${ shortcut.0 != "X" || state.favorite_controls() == Some(true) },
+                    align: AlignItems::Center,
+                    column_gap: 4
+                ) {
+                    control_key (shortcut.0, metrics, false)
+                    control_label (shortcut.1, metrics)
+                }
+            }
         }
     }
 }

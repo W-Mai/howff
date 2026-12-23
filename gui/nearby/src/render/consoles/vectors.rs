@@ -30,15 +30,16 @@ pub(super) fn machine(platform: Platform) -> &'static [Part] {
         }
         Platform::Nes => {
             static PARTS: &[Part] = &[
-                part!(41, 60, 51; M 19 30 H 142 V 89 H 19 Z),
-                part!(217, 217, 189; M 21 27 H 140 V 78 H 21 Z),
-                part!(165, 76, 59; M 21 68 H 140 V 82 H 21 Z),
-                part!(179, 179, 154; M 42 27 H 119 V 63 H 42 Z),
-                part!(41, 60, 51; M 47 32 H 114 V 57 H 47 Z),
-                part!(165, 76, 59; M 24 49 H 36 V 59 H 24 Z),
-                part!(165, 76, 59; M 122 49 H 134 V 59 H 122 Z),
-                part!(41, 60, 51; M 44 86 H 69 V 91 H 44 Z),
-                part!(41, 60, 51; M 101 86 H 126 V 91 H 101 Z),
+                part!(25,19,24; M 22 65 H 138 V 121 H 22 Z),
+                part!(255,236,186; M 22 63 H 138 V 116 H 22 Z),
+                part!(145,46,47; M 22 105 H 138 V 119 H 22 Z),
+                part!(73,47,51; M 30 69 H 130 V 76 H 30 Z),
+                part!(194,64,43; M 48 48 H 112 V 76 H 48 Z),
+                part!(255,178,74; M 55 53 H 105 V 66 H 55 Z),
+                part!(142,46,48; M 61 59 H 99 V 62 H 61 Z),
+                part!(83,47,51; M 64 85 H 96 V 98 H 64 Z M 25 99 H 56 V 117 H 25 Z M 104 99 H 135 V 117 H 104 Z),
+                part!(255,236,186; M 34 103 H 38 V 106 H 41 V 110 H 38 V 113 H 34 V 110 H 31 V 106 H 34 Z),
+                part!(252,118,87; M 120 104 H 125 V 106 H 127 V 111 H 125 V 113 H 120 V 111 H 118 V 106 H 120 Z),
             ];
             PARTS
         }
@@ -335,6 +336,8 @@ pub(super) fn machine(platform: Platform) -> &'static [Part] {
                 part!(165, 76, 59; M 124 56 H 131 V 63 H 124 Z),
                 part!(165, 76, 59; M 135 49 H 142 V 56 H 135 Z),
                 part!(41, 60, 51; M 22 76 H 30 V 78 H 22 Z),
+                part!(172, 164, 182; M 16 31 H 46 V 35 H 16 Z),
+                part!(172, 164, 182; M 114 31 H 144 V 35 H 114 Z),
             ];
             PARTS
         }

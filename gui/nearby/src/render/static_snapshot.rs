@@ -102,7 +102,7 @@ pub(super) struct Source {
     pub state: model!(super::state::DisplayState),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Stamp {
     theme: mirui::ui::theme::ThemeId,
     physical: (u16, u16),
@@ -137,8 +137,8 @@ struct Capture {
 
 fn source_live(world: &mirui::ecs::World, entity: Entity) -> bool {
     world.get::<Source>(entity).is_some_and(|source| {
-        source.row.index() < source.state.populated_rows()
-            && source.state.entries().get_by_id(source.member).is_some()
+        source.state.entries().get_by_id(source.member).is_some()
+            && source.row.index() < source.state.populated_rows()
     })
 }
 
@@ -183,7 +183,7 @@ fn stamp<B: Surface, F: RendererFactory<B>>(app: &App<B, F>, row: &RowHandle) ->
         return None;
     }
     Some(Stamp {
-        theme: app.theme().id(),
+        theme: app.theme().id().clone(),
         physical: app.backend.viewport().physical_size(),
         logical: app.backend.viewport().logical_size(),
         size,
@@ -273,7 +273,7 @@ impl Controller {
             let entry = &mut self.entries[index];
             let current = stamp(app, &row);
             if let Some(pending) = entry.pending.take() {
-                if Some(pending.stamp) == current {
+                if Some(&pending.stamp) == current.as_ref() {
                     entry.held = Some(pending.stamp);
                     entry.picture.replace(Some(pending.tile));
                 } else {
@@ -296,7 +296,7 @@ impl Controller {
                 continue;
             }
             if self.capture.is_none()
-                && entry.attempted != Some(current)
+                && entry.attempted.as_ref() != Some(&current)
                 && allowed(app, entity, &state)
             {
                 let Some(rect) = app
@@ -306,7 +306,7 @@ impl Controller {
                 else {
                     continue;
                 };
-                entry.attempted = Some(current);
+                entry.attempted = Some(current.clone());
                 if !pixel_aligned(
                     rect,
                     Rect::new(0, 0, rect.w, rect.h),
@@ -336,7 +336,7 @@ impl Controller {
             return;
         };
         let valid = source_live(&app.world, capture.entity)
-            && stamp(app, &capture.row) == Some(capture.stamp)
+            && stamp(app, &capture.row).as_ref() == Some(&capture.stamp)
             && allowed(app, capture.entity, &capture.state);
         let bounds = app
             .world
@@ -396,7 +396,7 @@ impl Controller {
             && bounds.y + bounds.h >= capture.stamp.size.1
         {
             self.turn_tiles
-                .entry(capture.stamp)
+                .entry(capture.stamp.clone())
                 .or_insert_with(|| tile.clone());
         }
         entry.pending = Some(Image {
@@ -474,8 +474,12 @@ mod precision_tests {
 
     #[test]
     fn fractional_cartridge_remains_live_without_repeated_attempts() {
-        let mut app = App::headless(640, 480);
-        app.with_default_widgets().with_default_systems();
+        let mut app = App::builder(mirui::surface::framebuf::FramebufSurface::headless(
+            640, 480,
+        ))
+        .with_config(crate::render::APP_CONFIG)
+        .build();
+        app.with_default_systems();
         crate::render::install(&mut app).unwrap();
         let mut view = crate::model::View {
             page: crate::model::Page::Games,
@@ -503,7 +507,7 @@ mod precision_tests {
             assert!(entry.attempted.is_some());
             assert!(entry.held.is_none() && entry.pending.is_none());
             assert!(!entry.picture.hidden() && entry.picture.token().is_none());
-            entry.attempted
+            entry.attempted.clone()
         };
         let source = {
             let mut controller = runtime.borrow_mut();

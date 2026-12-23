@@ -1,3 +1,4 @@
+use super::motion::advance_spring;
 use super::static_snapshot::{Picture, Tile, turn::Stamp};
 use super::{cartridge, rows::Row};
 use crate::model::{LibraryKind, Page, View};
@@ -23,7 +24,6 @@ pub(super) const PAGE_MARKERS: usize = 7;
 pub(super) const SHORT_MARK: Fixed = Fixed::from_int(6);
 const LONG_MARK: Fixed = Fixed::from_int(22);
 const FIRST_SLIDE_STEP_MS: u64 = 24;
-const SPRING_STEP_MS: u16 = 16;
 const PAGE_MOTION: SpringConfig = SpringConfig {
     duration_ms: 175,
     bounce: Fixed::from_ratio(1, 16),
@@ -117,6 +117,15 @@ pub(super) struct Shelf {
     total: usize,
     position: usize,
     #[observe]
+    pub rack: bool,
+    #[observe]
+    pub rack_index: super::rack::Index,
+    pub rack_origin: usize,
+    #[observe]
+    pub turn: Fixed,
+    rotation: Option<Spring>,
+    first_turn_step: bool,
+    #[observe]
     pub plan: Plan,
     sent: Option<Grid>,
     pending: Option<LayoutRequest>,
@@ -136,9 +145,11 @@ pub(super) struct Shelf {
     last_tick: u64,
     cartridges: cartridge::Cartridges,
     #[observe]
-    pub poses: [cartridge::Pose; WINDOW_BUDGET],
+    pub pan: Fixed,
     #[observe]
-    pub departing_poses: [cartridge::Pose; WINDOW_BUDGET],
+    pub atmosphere: super::vista::Atmosphere,
+    focus_since: Option<u64>,
+    poses: [cartridge::Pose; WINDOW_BUDGET],
 }
 
 #[derive(Clone, Copy)]
@@ -171,15 +182,6 @@ impl Slide {
             }
             _ => delta,
         }
-    }
-}
-
-fn advance_spring(spring: &mut Spring, mut delta: u16) {
-    // A late frame still consumes its elapsed time through the same small steps.
-    while delta > 0 && !spring.is_settled() {
-        let step = delta.min(SPRING_STEP_MS);
-        spring.tick(step);
-        delta -= step;
     }
 }
 
@@ -223,6 +225,12 @@ impl Shelf {
             layout_pending: false,
             total: 0,
             position: 0,
+            rack: false,
+            rack_index: Default::default(),
+            rack_origin: 0,
+            turn: Fixed::ZERO,
+            rotation: None,
+            first_turn_step: false,
             plan: Plan::default(),
             sent: None,
             pending: None,
@@ -237,18 +245,22 @@ impl Shelf {
             markers: [MarkerMotion::new(usize::MAX); PAGE_MARKERS],
             last_tick: 0,
             cartridges: Default::default(),
+            pan: Fixed::ZERO,
+            atmosphere: Default::default(),
+            focus_since: None,
             poses: [cartridge::Pose::default(); WINDOW_BUDGET],
-            departing_poses: [cartridge::Pose::default(); WINDOW_BUDGET],
         }
     }
 
-    pub fn card_pose(&self, index: usize, departing: bool) -> cartridge::Pose {
-        let poses = if departing {
-            &self.departing_poses
-        } else {
-            &self.poses
-        };
-        pose_at(poses, index, departing)
+    // Keep the spring bank private. Only changing cards notify their visual bindings.
+    pub fn present_poses(&self, rows: &mut ModelList<Row>) {
+        if self.active {
+            for (slot, &pose) in rows.iter_mut().zip(&self.poses) {
+                if slot.read(|row| row.pose != pose) {
+                    slot.update(|row| row.present_pose(pose));
+                }
+            }
+        }
     }
 
     fn finish_slide(&mut self) {
@@ -263,6 +275,12 @@ impl Shelf {
 
     fn update(&mut self, fit: bool) {
         if !self.active || self.size.0 <= 0 || self.size.1 <= 0 {
+            return;
+        }
+        if self.rack {
+            if fit {
+                self.plan = super::rack::plan(self.size);
+            }
             return;
         }
         if fit {
@@ -316,6 +334,29 @@ impl Shelf {
 #[model]
 impl Shelf {
     pub fn change_window(&mut self, old: &View, new: &View, rows: &ModelList<Row>) {
+        if super::rack::enabled(new) || self.rack {
+            self.finish_slide();
+            self.clear_prepared_turn();
+            if let Some(delta) = super::rack::movement(old, new) {
+                if delta != 0 {
+                    // Overlapping games keep their physical slots across circular wrap.
+                    let count = new.entries.len().max(1) as i32;
+                    self.rack_origin = (self.rack_origin as i32 + delta).rem_euclid(count) as usize;
+                    self.turn = (self.turn + Fixed::from_int(delta))
+                        .clamp(-super::rack::TRAVEL, super::rack::TRAVEL);
+                    let velocity = self.rotation.map_or(Fixed::ZERO, |spring| spring.velocity);
+                    self.first_turn_step = true;
+                    self.rotation = Some(
+                        Spring::preset(self.turn, Fixed::ZERO, super::rack::FLIP)
+                            .with_velocity(velocity),
+                    );
+                }
+            } else {
+                self.rotation = None;
+                self.turn = Fixed::ZERO;
+            }
+            return;
+        }
         if old.library.sort != new.library.sort {
             self.cartridges = Default::default();
         }
@@ -375,7 +416,6 @@ impl Shelf {
                 .collect();
             self.departing_count = departing.len();
             super::rows::reconcile_shelf(&mut self.departing, departing, 0, true);
-            self.departing_poses = self.poses;
         }
         self.slide = Some(Slide {
             origin: from,
@@ -391,11 +431,51 @@ impl Shelf {
         self.poses = self
             .cartridges
             .step(now, delta.min(48) as u16, reflect && self.active);
+        // The shelf springs drive parallax. Sprite frames reuse this clock and the idle glint.
+        if self.launcher && self.active {
+            if reflect {
+                let glint = self.poses.iter().find_map(|pose| pose.reflection());
+                self.atmosphere = super::vista::Atmosphere::sample(
+                    self.focus_since.map(|start| now.saturating_sub(start)),
+                    glint,
+                );
+            }
+            let columns = self.plan.grid.columns.max(1) as i32;
+            self.pan = self
+                .poses
+                .iter()
+                .enumerate()
+                .fold(Fixed::ZERO, |x, (index, pose)| {
+                    x + pose.clearance() * (columns - 1 - 2 * (index as i32 % columns)) * 6
+                        / columns
+                })
+                .clamp(Fixed::from_int(-6), Fixed::from_int(6))
+                .round();
+        }
         let step = self
             .slide
             .as_mut()
             .map_or(delta, |slide| slide.advance(delta));
         let step = step.min(u64::from(u16::MAX)) as u16;
+        if let Some(rotation) = &mut self.rotation {
+            // Only the input frame can include idle time before the key.
+            // Later frames consume elapsed time in the usual spring substeps.
+            let delta = if step > 0 && std::mem::take(&mut self.first_turn_step) {
+                step.min(32)
+            } else {
+                step
+            };
+            advance_spring(rotation, delta);
+            if rotation.is_settled() {
+                self.turn = Fixed::ZERO;
+                self.rotation = None;
+            } else {
+                self.turn = rotation
+                    .value()
+                    .clamp(-super::rack::TRAVEL, super::rack::TRAVEL);
+            }
+            self.pan = (self.turn * 4).round();
+        }
         if let Some(slide) = self.slide.as_mut() {
             advance_spring(&mut slide.spring, step);
             if slide.spring.is_settled() {
@@ -412,11 +492,13 @@ impl Shelf {
     }
 
     pub fn sliding(&self) -> bool {
-        self.slide.is_some()
+        self.slide.is_some() || self.rotation.is_some()
     }
 
     pub fn markers_settled(&self) -> bool {
-        self.slide.is_none() && self.markers.iter().all(|marker| marker.spring.is_settled())
+        self.rotation.is_none()
+            && self.slide.is_none()
+            && self.markers.iter().all(|marker| marker.spring.is_settled())
     }
     pub fn present(&mut self, view: &View) {
         if self.input_generation != view.input_generation {
@@ -426,27 +508,42 @@ impl Shelf {
         }
         let active =
             view.library.kind == LibraryKind::Favorites && view.launcher.enabled == self.launcher;
-        if self.active != active {
+        let rack = active && super::rack::enabled(view);
+        let changed = self.rack != rack;
+        if changed {
+            self.rack = rack;
+            self.finish_slide();
+            self.clear_prepared_turn();
+            self.cartridges = Default::default();
+            self.poses.fill(Default::default());
+            self.pages = (0, 0, 0);
+        }
+        if self.active != active || changed {
             self.sent = None;
             self.pending = None;
         }
         let total = view.library.total.max(view.entries.len());
-        let fit = active != self.active || self.total != total;
+        let fit = changed || active != self.active || self.total != total;
         self.active = active;
         self.total = total;
-        let position = view
-            .library
-            .position
-            .max(view.selected.saturating_add(1))
-            .min(self.total);
+        let position = if rack {
+            self.rack_index = super::rack::Index::from_view(view);
+            view.library.position
+        } else {
+            view.library.position.max(view.selected.saturating_add(1))
+        }
+        .min(total);
         if position != self.position {
+            if self.launcher && active && self.position != 0 && self.atmosphere.at_rest() {
+                self.focus_since = Some(self.last_tick);
+            }
             self.clear_prepared_turn();
         }
         self.position = position;
         if let Some(start) = window(view) {
             self.cartridges.set_count(view.entries.len());
             if self.cartridges.select(
-                start,
+                if rack { 0 } else { start },
                 view.selected.min(view.entries.len() - 1),
                 self.last_tick,
             ) {
@@ -458,6 +555,7 @@ impl Shelf {
 
     pub fn can_prepare_turn(&self) -> bool {
         self.active
+            && !self.rack
             && !self.layout_pending
             && self.total > self.plan.grid.capacity()
             && self.slide.is_none()
@@ -505,28 +603,7 @@ impl Shelf {
     }
 }
 
-fn pose_at(
-    poses: &[cartridge::Pose; WINDOW_BUDGET],
-    index: usize,
-    departing: bool,
-) -> cartridge::Pose {
-    poses
-        .get(index)
-        .copied()
-        .unwrap_or_default()
-        .without_reflection(departing)
-}
-
 impl ShelfHandle {
-    pub fn pose(&self, index: usize, departing: bool) -> cartridge::Pose {
-        let poses = if departing {
-            self.departing_poses()
-        } else {
-            self.poses()
-        };
-        pose_at(&poses, index, departing)
-    }
-
     pub fn marker_transform(&self, page: usize) -> mirui::types::Transform {
         use mirui::types::Transform;
 
@@ -597,6 +674,27 @@ mod tests {
         assert_eq!(Plan::fit(424, 205, 6).grid.rows, 1);
         assert!(Plan::fit(600, 650, 20).grid.rows >= 3);
         assert!(Plan::fit(424, 850, 20).grid.rows >= 4);
+    }
+
+    #[test]
+    fn rack_turns_ignore_prior_idle_time_but_consume_late_frames() {
+        let turn = |times: &[u64]| {
+            let mut shelf = Shelf::new(true);
+            shelf.rotation = Some(Spring::preset(
+                Fixed::ONE,
+                Fixed::ZERO,
+                super::super::rack::FLIP,
+            ));
+            shelf.first_turn_step = true;
+            for &t in times {
+                shelf.tick(t, false);
+            }
+            shelf.turn
+        };
+        let slow = turn(&[1000, 1096, 1192]);
+        let fast = turn(&[32, 80, 128, 176, 224]);
+        assert!((slow - fast).abs() < Fixed::from_ratio(1, 100));
+        assert!(turn(&[1000]) > slow);
     }
 
     #[test]

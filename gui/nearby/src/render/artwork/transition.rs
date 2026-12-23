@@ -1,6 +1,7 @@
 use super::{CoverBounds, CoverBoundsHandle, Handle, Texture};
+use crate::render::motion::timing::INTERACTIVE;
 use mirui::{
-    anim::{INTERACTIVE, Spring},
+    anim::Spring,
     ecs::DeltaTimeMs,
     prelude::*,
     render::command::{CompositeMode, DrawCommand},
@@ -114,7 +115,9 @@ mod tests {
 
     #[test]
     fn game_preview_reuses_the_departing_texture_and_releases_it_at_rest() {
-        let mut app = App::headless(64, 64);
+        let mut app = App::builder(mirui::surface::framebuf::FramebufSurface::headless(64, 64))
+            .with_config(crate::render::APP_CONFIG)
+            .build();
         let bounds = app.add_model(CoverBounds::default()).finish();
         let mut preview = LeavingArtwork::new(bounds);
         preview.advance(Some(image(1)), 16);

@@ -14,6 +14,8 @@ pub(crate) mod power;
 pub(crate) mod saves;
 pub(crate) mod text_entry;
 pub(crate) mod text_input;
+pub(crate) mod transport;
+use transport::{Direction, Pose, Stroke, Transport};
 
 const HOLD_MS: u64 = 700;
 const FEEDBACK_MS: u64 = 130;
@@ -84,6 +86,17 @@ pub struct Launcher {
     #[observe]
     pub opening_room: bool,
     launch_busy: bool,
+    transport: Option<Transport>,
+    stroke: Option<Stroke>,
+    #[observe]
+    pub tray: Option<Pose>,
+    #[observe]
+    pub photograph: String,
+    #[observe]
+    pub photograph_caption: String,
+    #[observe]
+    pub shutter: Fixed,
+    photo_focus: u64,
     #[observe]
     pub selection_age: u16,
     #[observe]
@@ -145,6 +158,13 @@ impl Default for Launcher {
             progress: Default::default(),
             opening_room: false,
             launch_busy: false,
+            transport: None,
+            stroke: None,
+            tray: None,
+            photograph: String::new(),
+            photograph_caption: String::new(),
+            shutter: Fixed::ZERO,
+            photo_focus: 0,
             selection_age: Default::default(),
             level_positions: Default::default(),
             detail_offset: Default::default(),
@@ -223,6 +243,27 @@ impl Launcher {
     fn snapshot_notice(&self) -> String {
         self.presentation().notice.clone()
     }
+    #[observe]
+    pub fn equipment(&self) -> Option<howff_menu::MenuAction> {
+        use howff_menu::MenuAction::*;
+        if !self.overlay_visible() {
+            return None;
+        }
+        if self.saves.active() {
+            return Some(ShowSaveManager);
+        }
+        if self.configuration.active() {
+            return Some(ShowGameSettings);
+        }
+        if self.management.active() {
+            return Some(ShowDevice);
+        }
+        if self.wifi_active() {
+            return Some(OpenWifi);
+        }
+        self.menu.items.get(self.selected()).map(|item| item.action)
+    }
+
     #[observe]
     pub fn menu_selection(&self) -> Option<usize> {
         if !self.overlay_visible() {
@@ -418,9 +459,65 @@ impl Launcher {
     fn snapshot_level(&self, index: usize) -> Option<howff_menu::Level> {
         self.menu.items.get(index).and_then(|item| item.level)
     }
+    #[observe]
+    pub(crate) fn transporting(&self) -> bool {
+        self.tray.is_some()
+    }
+
+    pub(crate) fn carries(&self, key: &str) -> bool {
+        !key.is_empty() && self.tray.is_some() && Self::carry_key(&self.view) == key
+    }
+
     pub fn present(&mut self, view: &View) {
         self.opening_room = false;
         self.launch_busy = view.launcher.enabled && view.busy;
+        let next = &view.launcher;
+        if (next.returning && !self.view.returning) || (next.inserting && !self.view.inserting) {
+            let transport = Transport::new(
+                if next.returning {
+                    Direction::Eject
+                } else {
+                    Direction::Insert
+                },
+                next.tab == 1,
+            );
+            self.tray = Some(transport.pose());
+            self.transport = Some(transport);
+            self.stroke = None;
+        } else if !next.inserting
+            && (self.view.inserting
+                || !next.enabled
+                || !next.overlay.is_empty() && next.overlay != self.view.overlay
+                || next.key != self.view.key)
+        {
+            self.transport = None;
+            self.stroke = None;
+            self.tray = None;
+        }
+        // Clearing input during handoff must not replace an exposed save photo.
+        let same_card = Self::carry_key(&self.view) == Self::carry_key(next);
+        let new_photo = !next.inserting && self.view.photo != next.photo;
+        if !same_card || self.view.tab != next.tab || new_photo {
+            self.photo_focus = self.now;
+            self.shutter = Fixed::ZERO;
+        }
+        if !same_card || new_photo {
+            let photo = next.photo.as_ref();
+            self.photograph = photo
+                .map(|image| crate::render::save_image_source(image.path.clone(), image.revision))
+                .unwrap_or_default();
+            self.photograph_caption = photo
+                .filter(|image| !image.time.is_empty())
+                .map(|image| {
+                    let label = match image.kind {
+                        howff_menu::saves::Kind::Checkpoint => "定时存档",
+                        howff_menu::saves::Kind::State => "自动存档",
+                        _ => return image.time.clone(),
+                    };
+                    format!("{label}  {}", image.time)
+                })
+                .unwrap_or_default();
+        }
         let opening = view.launcher.enabled && !view.launcher.overlay.is_empty();
         if opening {
             self.closing = None;
@@ -716,6 +813,7 @@ impl Launcher {
             self.pending = Some(Intent::Action(Action::Refresh));
             self.gesture = Gesture::Consumed;
         } else if !self.blocked() && !self.view.key.is_empty() {
+            self.stroke = Some(Stroke::Grip);
             self.gesture = Gesture::Pressed {
                 key: self.view.key.clone(),
                 at,
@@ -738,7 +836,46 @@ impl Launcher {
     }
 
     pub fn tick(&mut self, now: u64) {
+        // Keep the same exposure on the live and carried faces until the
+        // menu returns the cartridge or the drive takes ownership.
+        let hold_photo =
+            self.tray.is_some() || !self.view.overlay.is_empty() || self.popup.mounted();
+        if hold_photo {
+            self.photo_focus = self
+                .photo_focus
+                .saturating_add(now.saturating_sub(self.now));
+        }
         self.now = now;
+        if let Some(motion) = &mut self.transport
+            && (motion.direction == Direction::Eject || !self.popup.mounted())
+        {
+            self.stroke = motion.tick(now);
+            self.tray = Some(motion.pose());
+            if motion.done() {
+                if motion.direction == Direction::Eject {
+                    self.tray = None;
+                }
+                self.transport = None;
+            }
+        }
+        self.shutter = if hold_photo {
+            self.shutter
+        } else if self.view.enabled
+            && self.view.tab == 0
+            && !self.photograph.is_empty()
+            && !self.view.key.is_empty()
+            && !self.launch_busy
+            && !self.opening_room
+        {
+            let t = now.saturating_sub(self.photo_focus);
+            let span = t
+                .saturating_sub(800)
+                .min(2820u64.saturating_sub(t))
+                .min(360);
+            Fixed::from_ratio(span as i32, 360)
+        } else {
+            Fixed::ZERO
+        };
         self.refresh_popup();
         self.popup.tick(now);
         if !self.popup.mounted() && self.closing.take().is_some() {
@@ -910,6 +1047,11 @@ impl Launcher {
     }
 
     #[effects]
+    fn take_stroke(&mut self) -> Option<Stroke> {
+        self.stroke.take()
+    }
+
+    #[effects]
     fn take_invalid_input(&mut self) -> Option<InvalidInput> {
         std::mem::take(&mut self.invalid_input).then_some(InvalidInput)
     }
@@ -962,11 +1104,19 @@ impl Launcher {
         self.closing.as_ref().unwrap_or(&self.view)
     }
 
+    fn carry_key(view: &LauncherView) -> &str {
+        if view.inserting {
+            &view.transport_key
+        } else {
+            &view.key
+        }
+    }
+
     fn refresh_popup(&mut self) {
-        let route = self.overlay_visible().then(|| popup::Route {
+        let route = (self.overlay_visible() && self.tray.is_none()).then(|| popup::Route {
             wifi: self.view.wifi.as_ref().map(|view| view.page),
             management: self.management.active().then(|| self.management.page()),
-            saves: self.saves.active().then(|| self.saves.page()),
+            saves: self.saves.active(),
             configuration: self
                 .configuration
                 .active()
@@ -978,7 +1128,7 @@ impl Launcher {
                 .map(|view| (view.section, view.expanded)),
         });
         self.popup
-            .present(&self.view.overlay_kind, route, &self.view.key);
+            .present(&self.view.overlay_kind, route, Self::carry_key(&self.view));
     }
 }
 
@@ -1102,6 +1252,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn save_exposure_follows_the_carried_game_across_menu_and_drive() {
+        let mut launcher = Launcher::default();
+        let mut page = View::default();
+        page.launcher.enabled = true;
+        page.launcher.key = "first".into();
+        launcher.present(&page);
+        launcher.tick(4000);
+        page.launcher.photo = Some(howff_menu::saves::Photograph {
+            kind: howff_menu::saves::Kind::State,
+            size: (320, 240),
+            path: "/fixture/state.auto.png".into(),
+            time: "11-23 19:39".into(),
+            revision: None,
+        });
+        launcher.present(&page);
+        assert_eq!(launcher.photograph_caption, "自动存档  11-23 19:39");
+        page.launcher.photo.as_mut().unwrap().kind = howff_menu::saves::Kind::Checkpoint;
+        launcher.present(&page);
+        assert_eq!(launcher.photograph_caption, "定时存档  11-23 19:39");
+        launcher.tick(4980);
+        let phase = launcher.shutter;
+        assert!(phase > Fixed::ZERO && phase < Fixed::ONE);
+        let photo = launcher.photograph.clone();
+        let mut menu = page.clone();
+        menu.launcher.overlay_kind = "game".into();
+        menu.launcher.overlay = "Game".into();
+        launcher.present(&menu);
+        launcher.tick(9000);
+        assert_eq!(launcher.shutter, phase);
+        let mut busy = page.clone();
+        busy.launcher.inserting = true;
+        busy.launcher.transport_key = std::mem::take(&mut busy.launcher.key);
+        busy.launcher.photo = None;
+        launcher.present(&busy);
+        launcher.tick(10000);
+        assert_eq!(launcher.shutter, phase);
+        assert_eq!(launcher.photograph, photo);
+        page.launcher.key = "other".into();
+        page.launcher.photo = None;
+        launcher.present(&page);
+        assert!(launcher.photograph.is_empty());
+        assert_eq!(launcher.shutter, Fixed::ZERO);
+    }
+
+    #[test]
     fn retained_menu_content_survives_child_editors_without_retaining_input_authority() {
         let mut model = Launcher::default();
         let mut current = View::default();
@@ -1153,7 +1348,9 @@ mod tests {
         use mirui::core::reactive::{Effect, flush_signal_dirty};
         use std::{cell::Cell, rc::Rc};
 
-        let mut app = App::headless(64, 64);
+        let mut app = App::builder(mirui::surface::framebuf::FramebufSurface::headless(64, 64))
+            .with_config(crate::render::APP_CONFIG)
+            .build();
         let model = app.add_model(Launcher::default()).finish();
         let mut view = View::default();
         view.launcher.enabled = true;
@@ -1337,7 +1534,7 @@ mod tests {
         view.launcher.items[0].level.as_mut().unwrap().value = Some(50);
         model.present(&view);
         model.tick(1150);
-        assert_eq!(model.level_positions[0], 50.into());
+        assert_eq!(model.level_positions[0], Fixed::from_int(50));
         let selection_age = model.selection_age;
         view.launcher.items[0].level.as_mut().unwrap().pending = true;
         model.present(&view);
@@ -1346,12 +1543,12 @@ mod tests {
         model.present(&view);
         model.tick(1200);
         let intermediate = model.level_positions[0];
-        assert!(intermediate > 50.into() && intermediate < 80.into());
+        assert!(intermediate > Fixed::from_int(50) && intermediate < Fixed::from_int(80));
         view.launcher.items[0].level.as_mut().unwrap().value = Some(30);
         model.present(&view);
         assert_eq!(model.level_value(0, 1200), intermediate);
         model.tick(1350);
-        assert_eq!(model.level_positions[0], 30.into());
+        assert_eq!(model.level_positions[0], Fixed::from_int(30));
         assert_eq!(model.snapshot_level(0).unwrap().value, Some(30));
         assert!(model.pending.is_none());
         assert_eq!(model.view.selected, 0);

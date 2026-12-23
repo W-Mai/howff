@@ -1,9 +1,11 @@
 use super::actor::actor;
-use super::artwork::sleeve_face;
+use super::artwork::{cover, photograph, sleeve_face, strip_cover};
 use super::cartridge::{Label as CartridgeLabel, front as cartridge_front};
+use super::cartridge::{rack_front, rivet};
 use super::configuration::{hints as configuration_hints, panel as configuration_panel};
 use super::deck::{ActionAnchor, ActionLayout, ActorScope, Layer};
 use super::deferred::Pane;
+use super::device_status::indicators;
 use super::dialog::overlay as confirmation_overlay;
 use super::focus_surface::{
     Cue::{Card, Dial, Row as RowCue},
@@ -11,11 +13,12 @@ use super::focus_surface::{
 };
 use super::management::{hints as management_hints, panel as management_panel};
 use super::saves::{dialog as saves_dialog, hints as saves_hints, panel as saves_panel};
+use super::vista::{horizon, landscape};
 use super::wifi::{heading as wifi_heading, hints as wifi_hints, panel as wifi_panel};
 use super::{
     chrome::{footer, header},
     composition::{focus_frame, room_pages},
-    deck::{Deck, FULL, catalog_share, shelf_share, transform},
+    deck::{Deck, FULL, STRIP_START, shelf_share, transform},
     library::library,
     pixel::{Scenery::Margins, backdrop},
     state::{DisplayState, PageKey},
@@ -24,12 +27,11 @@ use super::{
     style::*,
     widgets::{control_key, control_label, text_block},
 };
-use crate::launcher::Launcher;
+use crate::launcher::{Launcher, transport::Pose};
 use crate::model::{LibraryKind, Page};
 use mirui::prelude::*;
 use mirui::ui::widgets::TextAlign::{Center, Start};
-use mirui::ui::widgets::page_view::{CreatePage, PageView};
-use mirui::ui::widgets::{Image, Text};
+use mirui::ui::widgets::page_view::CreatePage;
 
 #[event]
 fn create_library(
@@ -105,10 +107,12 @@ pub(super) fn deck(
     };
     let modal = res!(super::modal::Runtime).with(|runtime| runtime.model.clone());
     let snapshot = modal.clone();
+    let held = modal.clone();
     ui! {
         Column (grow: 1.0, min_height: 0, bg_color: BACKGROUND) {
             Column (
                 id: "launcher_background",
+                container: true,
                 grow: 1.0,
                 min_height: 0,
                 visible: ${ !modal.hidden() },
@@ -116,16 +120,28 @@ pub(super) fn deck(
             ) [
                 super::modal::BackgroundRoot,
             ] {
+                landscape (state.settings(), shelf.shelf())
+                horizon (state.settings(), deck.clone())
                 header (route, shelf, metrics)
-                View (height: metrics.rule_height(), shrink: 0.0, bg_color: WARNING)
+                View (height: 1, shrink: 0.0)
                 Column (
                     grow: 1.0,
                     min_height: 0,
-                    padding: metrics.page_padding(),
+                    padding: Padding {
+                        bottom: 4.into(),
+                        left: 4.into(),
+                        right: 4.into(),
+                        ..Default::default()
+                    },
                     row_gap: metrics.gap
                 ) {
-                    backdrop (Margins)
-                    Column (id: "launcher_deck", grow: 1.0, min_height: 0, container: true) {
+                    Column (
+                        id: "launcher_deck",
+                        grow: 1.0,
+                        min_height: 0,
+                        container: true,
+                        clip_children: true
+                    ) {
                         shelf_viewport (shelf, deck, metrics)
                         catalog_viewport (catalog, deck, metrics)
                     } on SizeChanged { deck.set_height(event.new.height); }
@@ -134,6 +150,7 @@ pub(super) fn deck(
             }
             View (
                 id: "launcher_background_snapshot_layer",
+                visible: ${ held.token().is_some() },
                 position: Position::Absolute,
                 left: 0,
                 top: 0,
@@ -184,14 +201,355 @@ pub(super) fn deck(
                             border_width: 2,
                             border_color: SHELL_EDGE,
                             bg_color: BACKGROUND
-                        ) [ActorScope::Layer(Layer::Room)] {
+                        ) [
+                            ActorScope::Layer(Layer::Room),
+                        ] {
                             room_pages (room, deck, panel_metrics)
                         }
                         View (height: metrics.shadow_height(), shrink: 0.0, bg_color: SHELL_EDGE)
                     }
                 }
             }
-            actor (state, deck, shelf, catalog, room)
+            actor (state.clone(), deck, shelf, catalog, room)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Dock {
+    viewport: (u16, u16),
+}
+
+impl Dock {
+    fn shade(pose: Pose) -> u8 {
+        ((pose.lift * 182) + pose.depth.max(Fixed::ZERO) * 73).to_int() as u8
+    }
+
+    fn lip(self) -> Fixed {
+        Fixed::from_int(i32::from(self.viewport.1)) * 69 / 100
+    }
+
+    fn stage(self, pose: Pose) -> Fixed {
+        let start = Fixed::from_int(i32::from(self.viewport.1) + 14);
+        start + (self.lip() - start) * pose.dock + pose.recoil
+    }
+
+    fn approach(self, origin: Rect, motion: Pose) -> mirui::types::Transform {
+        use mirui::types::Transform;
+        let Pose {
+            press,
+            lift,
+            travel,
+            ..
+        } = motion;
+        let w = Fixed::from_int(i32::from(self.viewport.0));
+        let h = Fixed::from_int(i32::from(self.viewport.1));
+        // Press into the seat, lift clear of the row, align the contacts, then seat them.
+        let headroom = (h / 6).min(origin.y.max(Fixed::ZERO) * 2 / 3);
+        let arc = Fixed::sin_deg(travel * 180);
+        let scale = (w * 42 / 100 / origin.w).min(h * 44 / 100 / origin.h);
+        let size = Fixed::ONE + (scale - Fixed::ONE) * lift - press * (Fixed::ONE - lift) / 22;
+        let dx = (w - origin.w) / 2 - origin.x;
+        let dy = self.lip() - origin.h * scale / 2 - h / 30 - origin.y - origin.h / 2;
+        let bank = if dx < Fixed::ZERO {
+            Fixed::ONE
+        } else {
+            -Fixed::ONE
+        };
+        let mut pose = Transform::rotate_deg(bank * arc * 8).compose(&Transform::scale(size, size));
+        pose.tx = dx * travel;
+        pose.ty = dy * travel + press * (Fixed::ONE - lift) * 4
+            - (lift - travel).max(Fixed::ZERO) * headroom
+            - arc * h / 32
+            + motion.contact * (h / 30 + Fixed::from_int(6))
+            + motion.depth * (origin.h * scale + Fixed::from_int(8))
+            + motion.recoil;
+        pose
+    }
+}
+
+#[compose]
+pub(super) fn transport(state: model!(Launcher), viewport: (u16, u16), metrics: Metrics) -> Entity {
+    let face = res!(super::state::DisplayRuntime).with(|runtime| runtime.card_face.clone());
+    let launcher = state.clone();
+    let pending = face.clone();
+    // Retire the lifted surface only when the live source is visible again.
+    ui! {
+        View (
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100)
+        ) [
+            mirui::ui::IgnoreHitTest,
+        ] {
+            walk ${ (launcher.transporting() || pending.flight().is_some()).then_some(()) } with _playing {
+                drive (state.clone(), face.clone(), Dock { viewport }, metrics)
+            }
+        }
+    }
+}
+
+#[compose]
+fn drive(
+    state: model!(Launcher),
+    face: model!(super::material::CardFace),
+    dock: Dock,
+    metrics: Metrics,
+) -> Entity {
+    let w = Fixed::from_int(i32::from(dock.viewport.0));
+    let handoff = face.clone();
+    let mouth = w * 56 / 100;
+    let left = (w - mouth) / 2;
+    let edge = state.clone();
+    let light = state.clone();
+    let guide = state.clone();
+    let beacon = state.clone();
+    let slot = state.clone();
+    let moving = state.clone();
+    ui! {
+        Column (
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            bg_color: ${ Color::rgba(8, 9, 16, Dock::shade(state.tray().unwrap_or_default())) }
+        ) [
+            mirui::ui::IgnoreHitTest,
+        ] {
+            View (
+                position: Position::Absolute,
+                left: left,
+                top: ${ dock.stage(slot.tray().unwrap_or_default()) - Fixed::from_int(10) },
+                width: mouth,
+                height: 16,
+                bg_color: CARTRIDGE_RECESS,
+                border_width: 3,
+                border_color: SHELL_EDGE
+            )
+            Column (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::percent(100),
+                height: ${ dock.stage(edge.tray().unwrap_or_default()) },
+                clip_children: true
+            ) {
+                walk ${ handoff.flight() } with flight {
+                    moving_face (face.clone(), moving.clone(), dock, flight.origin, metrics)
+                }
+            }
+            Column (
+                position: Position::Absolute,
+                left: left - Fixed::from_int(5),
+                top: ${ dock.stage(light.tray().unwrap_or_default()) },
+                width: mouth + Fixed::from_int(10),
+                height: 32,
+                bg_color: SHELL_EDGE,
+                padding: Padding::all(2)
+            ) {
+                View (
+                    height: 2,
+                    bg_color: ${ if guide.tray().unwrap_or_default().travel == Fixed::ONE { ACCENT } else { DIVIDER } }
+                )
+                Row (
+                    grow: 1.0,
+                    bg_color: PANEL,
+                    align: AlignItems::Center,
+                    padding: Padding::horizontal(9),
+                    column_gap: 4
+                ) {
+                    View (
+                        width: 18,
+                        height: 6,
+                        bg_color: ${ if beacon.tray().unwrap_or_default().powered { WARNING } else { DIVIDER } }
+                    )
+                    View (grow: 1.0)
+                    walk 0..5 with _vent {
+                        View (width: 4, height: 10, bg_color: SHELL_EDGE)
+                    }
+                }
+                View (height: 3, bg_color: CARTRIDGE_SHADOW)
+            }
+            ignition (state, dock, mouth)
+        }
+    }
+}
+
+#[compose]
+fn ignition(state: model!(Launcher), dock: Dock, mouth: Fixed) -> Entity {
+    let center = Fixed::from_int(i32::from(dock.viewport.0)) / 2;
+    let glow = state.clone();
+    let width = state.clone();
+    let height = state.clone();
+    let particles = state.clone();
+    ui! {
+        Row (
+            position: Position::Absolute,
+            left: center - mouth / 2,
+            top: ${ dock.stage(height.tray().unwrap_or_default()) - Fixed::from_int(2) },
+            width: mouth,
+            height: 6,
+            justify: JustifyContent::Center,
+            visible: ${
+                let p = state.tray().unwrap_or_default().pulse;
+                p > Fixed::ZERO && p < Fixed::ONE
+            }
+        ) {
+            View (
+                width: ${ mouth * mirui::anim::ease::OUT_QUAD.sample(width.tray().unwrap_or_default().pulse) },
+                height: 5,
+                bg_color: ${
+                    Color::rgba(
+                        255,
+                        229,
+                        148,
+                        ((Fixed::ONE - glow.tray().unwrap_or_default().pulse) * 255).to_int() as u8,
+                    )
+                }
+            )
+            walk [-3, -2, -1, 1, 2, 3] with index {
+                spark (particles.clone(), mouth, index)
+            }
+        }
+    }
+}
+
+#[compose]
+fn spark(state: model!(Launcher), mouth: Fixed, index: i32) -> Entity {
+    let step = index.abs();
+    let size = 7 - step;
+    let x = mouth / 2 + mouth * index / 10 - Fixed::from_ratio(size, 2);
+    let y = [24, 39, 18][(step - 1) as usize];
+    let fade = state.clone();
+    ui! {
+        View (
+            position: Position::Absolute,
+            left: x,
+            top: 0,
+            width: size,
+            height: size,
+            transform: ${
+                let p = state.tray().unwrap_or_default().pulse;
+                mirui::types::Transform::translate(
+                    p * index * 9,
+                    -mirui::anim::ease::OUT_QUAD.sample(p) * y + p * p * 12,
+                )
+            },
+            bg_color: ${
+                let p = fade.tray().unwrap_or_default().pulse;
+                Color::rgba(
+                    255,
+                    if step == 2 { 228 } else { 143 },
+                    69,
+                    ((Fixed::ONE - p * p) * 255).to_int() as u8,
+                )
+            }
+        )
+    }
+}
+
+#[compose]
+fn moving_face(
+    face: model!(super::material::CardFace),
+    moving: model!(Launcher),
+    dock: Dock,
+    origin: Rect,
+    metrics: Metrics,
+) -> Entity {
+    let casing = moving.clone();
+    ui! {
+        Column (
+            position: Position::Absolute,
+            left: origin.x,
+            top: origin.y,
+            width: origin.w,
+            height: origin.h,
+            transform: ${ dock.approach(origin, moving.tray().unwrap_or_default()) }
+        ) [
+            mirui::ui::OffscreenRender::default(),
+        ] {
+            if face.shelf() {
+                card_surface (face, metrics)
+            } else {
+                library_cartridge (face, casing, origin, metrics)
+            }
+        }
+    }
+}
+
+// The preview is the only owner of the artwork. The shell opens behind it,
+// and its window stays empty until the original image settles into the recess.
+#[compose]
+fn library_cartridge(
+    face: model!(super::material::CardFace),
+    state: model!(Launcher),
+    origin: Rect,
+    metrics: Metrics,
+) -> Entity {
+    use super::shelf::{CARD_INSET, LABEL_HEIGHT, SHADOW};
+    use mirui::types::Transform;
+    let gap = Fixed::from_int(metrics.gap);
+    let inset = Fixed::from_int(CARD_INSET);
+    let window = super::library::artwork_window(Rect::new(
+        inset,
+        inset,
+        origin.w - inset * 2,
+        origin.h - inset * 2 - Fixed::from_int(LABEL_HEIGHT + SHADOW),
+    ));
+    let platform = face.platform();
+    let pose = super::cartridge::Pose::assembled();
+    let label = CartridgeLabel::captured(face.title(), pose.paper());
+    let shell = state.clone();
+    let left = state.clone();
+    let top = state.clone();
+    let width = state.clone();
+    let height = state.clone();
+    let sleeve = face.sleeve_pose();
+    let visible = state.clone();
+    ui! {
+        Column (grow: 1.0, min_width: 0, min_height: 0) {
+            Column (
+                grow: 1.0,
+                min_height: 0,
+                min_width: 0,
+                visible: ${ visible.tray().unwrap_or_default().casing > Fixed::ZERO },
+                transform: ${
+                    let remaining = Fixed::ONE - shell.tray().unwrap_or_default().casing;
+                    Transform::scale(Fixed::ONE - remaining / 5, Fixed::ONE - remaining / 4)
+                }
+            ) {
+                cartridge_front (
+                    None,
+                    Transform::IDENTITY,
+                    pose,
+                    face.cover(),
+                    platform,
+                    super::cartridge::CartridgeFace::Jacket,
+                    false,
+                    metrics,
+                    label
+                )
+                View (height: SHADOW, shrink: 0.0)
+            }
+            Column (
+                position: Position::Absolute,
+                left: ${ (window.x - gap) * left.tray().unwrap_or_default().fit },
+                top: ${ (window.y - gap) * top.tray().unwrap_or_default().fit },
+                width: ${ origin.w + (window.w + gap * 2 - origin.w) * width.tray().unwrap_or_default().fit },
+                height: ${ origin.h + (window.h + gap * 2 - origin.h) * height.tray().unwrap_or_default().fit }
+            ) {
+                sleeve_face (
+                    face.cover(),
+                    sleeve,
+                    platform,
+                    metrics,
+                    false,
+                    ${ state.tray().unwrap_or_default().fit }
+                )
+            }
         }
     }
 }
@@ -210,12 +568,13 @@ fn game_feedback(state: model!(DisplayState), deck: model!(Deck), metrics: Metri
     ui! {
         Column (
             visible: ${
-                !handoff.closing_game_menu() && (
-                    gesture.progress() > 0 || gesture.opening_room()
-                        || (state.launcher().enabled() && state.busy() && !state.status().is_empty())
+                !handoff.closing_game_menu()
+                    && (gesture.progress() > 0 || gesture.opening_room()
+                        || (state.launcher().enabled() && state.launcher().tray().is_none()
+                            && state.busy() && !state.status().is_empty())
                         || handoff.room_loading_span().is_some()
-                        || transferring_charge(&handoff) && super::material::charge_opacity(&handoff) > Fixed::ZERO
-                )
+                        || transferring_charge(&handoff)
+                            && super::material::charge_opacity(&handoff) > Fixed::ZERO)
             },
             id: "launcher_game_feedback",
             position: Position::Absolute,
@@ -225,7 +584,14 @@ fn game_feedback(state: model!(DisplayState), deck: model!(Deck), metrics: Metri
             height: Dimension::percent(100),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            bg_color: ${ Color::rgba(8, 14, 16, (super::material::charge_opacity(&dimmer) * 110).to_int() as u8) }
+            bg_color: ${
+                Color::rgba(
+                    8,
+                    14,
+                    16,
+                    (super::material::charge_opacity(&dimmer) * 110).to_int() as u8,
+                )
+            }
         ) [
             mirui::ui::IgnoreHitTest,
         ] {
@@ -384,6 +750,8 @@ fn overlay_contents(
     let dimmer = presence.clone();
     let attached = presence.clone();
     let slot = face.clone();
+    let badge = face.clone();
+    let shelf = res!(super::state::DisplayRuntime).with(|r| r.shelf.shelf());
     ui! {
         Column (
             position: Position::Absolute,
@@ -409,10 +777,16 @@ fn overlay_contents(
             Column (
                 grow: 1.0,
                 min_height: 0,
-                padding: metrics.modal_padding()
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
             ) {
-                Column (grow: 1.0, min_height: 0, container: true) [
-                    super::material::PanelMotion::popup(presence.clone(), face.clone()),
+                Column (
+                    width: ${ Dimension::percent(if state.saves().active() { 100 } else { 93 }) },
+                    height: ${ Dimension::percent(if state.saves().active() { 100 } else { 91 }) },
+                    min_height: 0,
+                    container: true
+                ) [
+                    super::material::PanelMotion::popup(presence.clone(), face.clone(), state.saves()),
                     mirui::ui::OffscreenRender::default().with_opacity(0),
                 ] {
                     Column (
@@ -428,7 +802,36 @@ fn overlay_contents(
                         ActorScope::Layer(Layer::Actions),
                         super::actions_damage::ActionsPanel,
                     ] {
-                        backdrop (Margins)
+                        walk ${ state.saves().active().then_some(()) } with _album {
+                            landscape (display.settings(), shelf.clone())
+                        }
+                        if ${ state.overlay_kind() == "game" && !state.saves().active() } {
+                            Row (
+                                position: Position::Absolute,
+                                top: 5,
+                                left: 5,
+                                width: @(width as w) { w - Fixed::from_int(10) },
+                                height: 7,
+                                justify: JustifyContent::SpaceBetween
+                            ) {
+                                rivet ()
+                                rivet ()
+                            }
+                            Row (
+                                position: Position::Absolute,
+                                top: @(height as h) { h - Fixed::from_int(12) },
+                                left: 5,
+                                width: @(width as w) { w - Fixed::from_int(10) },
+                                height: 7,
+                                justify: JustifyContent::SpaceBetween
+                            ) {
+                                rivet ()
+                                rivet ()
+                            }
+                        }
+                        if ${ state.overlay_kind() != "game" && !state.saves().active() } {
+                            backdrop (Margins)
+                        }
                         Row (
                             min_width: 0,
                             column_gap: metrics.gap,
@@ -441,10 +844,37 @@ fn overlay_contents(
                                 right: metrics.gap.into(),
                                 ..Default::default()
                             },
-                            bg_color: SHELL
+                            bg_color: ${
+                                if state.saves().active() {
+                                    mirui::ui::theme::ThemedColor::from(Color::rgba(0, 0, 0, 0))
+                                } else {
+                                    mirui::ui::theme::ThemedColor::from(
+                                        if state.overlay_kind() == "game" { BACKGROUND } else { SHELL },
+                                    )
+                                }
+                            }
                         ) {
+                            if ${ state.overlay_kind() == "game" || state.saves().active() } {
+                                Image (
+                                    width: 24,
+                                    height: 24,
+                                    shrink: 0.0,
+                                    viewbox: 16,
+                                    color: ACCENT,
+                                    src: path!(M 1 1 H 12 L 15 4 V 15 H 1 Z M 4 2 V 6 H 11 V 2 Z M 4 9 V 14 H 12 V 9 Z)
+                                )
+                            }
                             Column (
                                 grow: 1.0,
+                                max_width: ${
+                                    if state.saves().active() {
+                                        Dimension::Px(
+                                            Fixed::from_int(if state.saves().heading() == "存档" { 54 } else { 106 }),
+                                        )
+                                    } else {
+                                        Dimension::percent(100)
+                                    }
+                                },
                                 min_width: 0,
                                 height: Dimension::Content,
                                 min_height: i32::from(TITLE_SIZE) + LABEL_LEADING
@@ -455,8 +885,34 @@ fn overlay_contents(
                                     overlay_label (state, None)
                                 }
                             }
+                            if ${ state.overlay_kind() == "game" && !state.saves().active() } {
+                                Text (
+                                    text: ${ badge.platform().stamp().to_owned() },
+                                    font: FONT,
+                                    font_size: BODY_SIZE,
+                                    text_color: SECONDARY,
+                                    width: 36,
+                                    shrink: 0.0,
+                                    height: 20,
+                                    paragraph: super::widgets::paragraph(Center, 1)
+                                )
+                            }
+                            if ${ state.saves().active() } {
+                                View (width: 1, height: 17, bg_color: DIVIDER)
+                                Column (grow: 1.0, min_width: 0) {
+                                    Text (
+                                        text: ${ state.saves().identity() },
+                                        font: TITLE_FONT,
+                                        font_size: 18,
+                                        text_color: FOREGROUND,
+                                        paragraph: super::widgets::paragraph(mirui::ui::widgets::TextAlign::Start, 1)
+                                    )
+                                }
+                                View (width: 1, height: 17, bg_color: DIVIDER)
+                                indicators (FOREGROUND)
+                            }
                         }
-                        View (height: metrics.rule_height(), bg_color: WARNING, shrink: 0.0)
+                        View (height: 1, bg_color: DIVIDER, shrink: 0.0)
                         Row (grow: 1.0, min_height: 0, column_gap: metrics.gap * 2) {
                             if ${
                                 state.management().active() || state.saves().active()
@@ -466,8 +922,8 @@ fn overlay_contents(
                             } else {
                                 Column (grow: 1.0, min_height: 0, min_width: 0) {
                                     if ${ state.wifi_active() } {
-                                            wifi_panel (state, metrics)
-                                        } else {
+                                        wifi_panel (state, metrics)
+                                    } else {
                                         Column (grow: 1.0, min_height: 0, min_width: 0) {
                                             if ${ state.overlay_kind() == "controls" } {
                                                 level_panel (state, display.settings(), metrics)
@@ -482,7 +938,20 @@ fn overlay_contents(
                                                             min_height: 0,
                                                             row_gap: metrics.gap
                                                         ) {
-                                                            walk ${ 0_usize..state.item_count().div_ceil(2) } with line {
+                                                            walk ${ (state.overlay_kind() == "game").then_some(()) } with _game {
+                                                                game_back (
+                                                                    state,
+                                                                    display.settings(),
+                                                                    metrics
+                                                                )
+                                                            }
+                                                            walk ${
+                                                                0_usize..if state.overlay_kind() == "game" {
+                                                                    0
+                                                                } else {
+                                                                    state.item_count().div_ceil(2)
+                                                                }
+                                                            } with line {
                                                                 Row (
                                                                     grow: 1.0,
                                                                     min_height: 0,
@@ -505,11 +974,15 @@ fn overlay_contents(
                                                 }
                                             }
                                         }
-                                        }
+                                    }
                                 }
                             }
                         }
                         Row (
+                            visible: ${
+                                state.saves().active() || state.overlay_kind() != "game"
+                                    || state.item(state.selected()).is_some_and(|item| !item.enabled())
+                            },
                             height: metrics.footer_height(),
                             shrink: 0.0,
                             column_gap: metrics.gap * 2,
@@ -555,12 +1028,41 @@ fn overlay_contents(
                                 }
                             }
                         }
-                        if ${ state.saves().active() && matches!(state.saves().dialog_page(), crate::launcher::saves::Page::Options | crate::launcher::saves::Page::Location) } {
+                        if ${
+                            state.saves().active()
+                                && matches!(
+                                    state.saves().dialog_page(), crate ::launcher::saves::Page::Options | crate
+                                    ::launcher::saves::Page::Location
+                                )
+                        } {
                             saves_dialog (state.saves(), metrics)
                         }
                         confirmation_overlay (state.confirmation(), metrics)
                     }
                     View (height: metrics.shadow_height(), shrink: 0.0, bg_color: SHELL_EDGE)
+                    if ${ state.overlay_kind() == "game" && !state.saves().active() } {
+                        Row (
+                            height: if metrics.tiny { 6 } else { 12 },
+                            justify: JustifyContent::Center,
+                            shrink: 0.0
+                        ) {
+                            Row (
+                                width: Dimension::percent(66),
+                                column_gap: 2,
+                                bg_color: CARTRIDGE_RECESS
+                            ) {
+                                walk 0..12 with _pin {
+                                    Column (
+                                        grow: 1.0,
+                                        bg_color: CARTRIDGE_BRASS,
+                                        justify: JustifyContent::Center
+                                    ) {
+                                        View (height: 2, bg_color: CARTRIDGE_REFLECTION)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if ${ presence.cartridge() && face.origin().is_some() && presence.shows_front() } {
@@ -605,13 +1107,7 @@ fn create_cartridge_front(
     presence: model!(crate::launcher::popup::Presence),
     metrics: Metrics,
 ) -> Entity {
-    let bounds = face.cover();
-    let platform = face.platform();
-    let title = face.title();
-    let pose = face.cartridge_pose();
     let rect = face.origin().unwrap_or(Rect::ZERO);
-    let label = CartridgeLabel::captured(title, pose.paper());
-    let stationary = mirui::types::Transform::IDENTITY;
     ui! {
         Column (
             position: Position::Absolute,
@@ -626,15 +1122,48 @@ fn create_cartridge_front(
             super::material::PanelMotion::front(presence.clone(), face.clone()),
             mirui::ui::OffscreenRender::default(),
         ] {
+            card_surface (face, metrics)
+        }
+    }
+}
+
+#[compose]
+fn card_surface(face: model!(super::material::CardFace), metrics: Metrics) -> Entity {
+    let bounds = face.cover();
+    let platform = face.platform();
+    let title = face.title();
+    let pose = face.cartridge_pose();
+    let label = CartridgeLabel::captured(title, pose.paper());
+    if face.rack_shell() {
+        return ui! {
+            rack_front (
+                bounds,
+                platform,
+                super::cartridge::CartridgeFace::Flip,
+                false,
+                metrics,
+                label
+            )
+        };
+    }
+    let stationary = mirui::types::Transform::IDENTITY;
+    ui! {
+        Column (grow: 1.0, min_width: 0, min_height: 0) {
             if face.shelf() {
                 cartridge_front (
-                    None, stationary, pose,
-                    bounds, platform, super::cartridge::CartridgeFace::Flip, false, metrics,
+                    None,
+                    stationary,
+                    pose,
+                    bounds,
+                    platform,
+                    super::cartridge::CartridgeFace::Flip,
+                    false,
+                    metrics,
                     label
                 )
                 View (height: super::shelf::SHADOW, shrink: 0.0)
             } else {
-                sleeve_face (bounds, face.sleeve_pose(), platform, metrics, false)
+                sleeve_face (bounds, face.sleeve_pose(), platform, metrics, false, Fixed::ZERO)
             }
         }
     }
@@ -1081,6 +1610,100 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
     }
 }
 
+#[component]
+struct Circuit;
+
+#[view(component=Circuit,invalidation=Visual)]
+pub(super) fn circuit(paint: paint!(), theme: res!(mirui::ui::theme::Theme)) {
+    use mirui::render::{command::DrawCommand, raster::FillRule, scene::Paint};
+    use mirui::types::Transform;
+    static TRACES: Path = path!(M 0 1 H 107 L 119 13 H 229 L 241 1 H 500 V 3 H 242 L 230 15 H 118 L 106 3 H 0 Z
+        M 0 10 H 78 L 84 16 H 81 L 77 12 H 0 Z M 250 13 H 288 L 300 1 H 303 L 289 15 H 250 Z
+        M 338 13 H 402 L 409 6 H 500 V 8 H 410 L 403 15 H 338 Z
+        M 0 0 H 5 V 5 H 0 Z M 0 9 H 5 V 14 H 0 Z M 248 11 H 253 V 16 H 248 Z M 495 0 H 500 V 5 H 495 Z M 495 6 H 500 V 11 H 495 Z);
+    let rect = paint.rect();
+    let transform = paint
+        .transform()
+        .compose(&Transform::translate(rect.x, rect.y))
+        .compose(&Transform::scale(rect.w / 500, rect.h / 16));
+    paint.draw(&DrawCommand::FillPath {
+        path: &TRACES,
+        transform,
+        paint: &Paint::Color(theme.resolve(SECONDARY).into()),
+        opa: 144,
+        fill_rule: FillRule::NonZero,
+    });
+}
+
+#[compose]
+fn game_back(
+    state: model!(Launcher),
+    settings: model!(crate::settings::Settings),
+    metrics: Metrics,
+) -> Entity {
+    let face = res!(super::state::DisplayRuntime).with(|runtime| runtime.card_face.clone());
+    let image = face.clone();
+    let stamp = state.clone();
+    let source = state.clone();
+    let gap = metrics.gap;
+    ui! {
+        Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: gap) {
+            Row (grow: 1.0, min_width: 0, min_height: 0, column_gap: gap * 2) {
+                Column (
+                    width: Dimension::percent(52),
+                    min_height: 0,
+                    row_gap: gap,
+                    justify: JustifyContent::Center
+                ) {
+                    Column (
+                        height: Dimension::percent(74),
+                        min_height: 0,
+                        shrink: 1.0,
+                        padding: Padding::all(5),
+                        bg_color: PANEL
+                    ) {
+                        Column (
+                            grow: 1.0,
+                            min_height: 0,
+                            container: true,
+                            clip_children: true,
+                            bg_color: CARTRIDGE_RECESS
+                        ) {
+                            cover (face.reverse(), ${ image.platform() })
+                            walk ${ Some(source.photograph()).filter(|token| !token.is_empty()) } with token by token.clone() {
+                                photograph (state.clone(), token, None)
+                            }
+                        }
+                    }
+                    Text (
+                        visible: ${ !state.photograph_caption().is_empty() },
+                        text: ${ stamp.photograph_caption() },
+                        font: FONT,
+                        font_size: BODY_SIZE,
+                        text_color: SECONDARY,
+                        paragraph: super::widgets::paragraph(Start, 1),
+                        height: 18,
+                        shrink: 0.0
+                    )
+                }
+                Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: gap) {
+                    walk ${ 0_usize..state.item_count().min(3) } with index {
+                        action_tile (state, settings, index, metrics)
+                    }
+                }
+            }
+            View (height: if metrics.tiny { 6 } else { 16 }, shrink: 0.0) [
+                Circuit,
+            ]
+            Row (height: if metrics.tiny { 40 } else { 60 }, shrink: 0.0, column_gap: gap) {
+                walk ${ 3_usize..state.item_count() } with index {
+                    action_tile (state, settings, index, metrics)
+                }
+            }
+        }
+    }
+}
+
 #[compose]
 fn action_tile(
     state: model!(Launcher),
@@ -1118,12 +1741,22 @@ fn action_tile(
                     if state.selected() == index && state.item(index).is_some_and(|item| item.enabled())
                     {
                         SHELL
+                    } else if index >= 3 && state.overlay_kind() == "game" {
+                        BACKGROUND
                     } else {
                         PANEL
                     }
                 },
                 border_width: 2,
-                border_color: ${ if state.selected() == index { WARNING } else { DIVIDER } }
+                border_color: ${
+                    if state.selected() == index {
+                        WARNING
+                    } else if state.overlay_kind() == "game" {
+                        if index >= 3 { BACKGROUND } else { PANEL }
+                    } else {
+                        DIVIDER
+                    }
+                }
             ) [
                 ActionAnchor(index, ActionLayout::Grid),
             ] {
@@ -1140,11 +1773,13 @@ fn action_tile(
                     action_caption (state, settings, index, metrics)
                 }
             }
-            focus_shadow (
-                ${ state.selected() == index && state.item(index).is_some_and(|item| item.enabled()) },
-                Card,
-                metrics
-            )
+            if ${ index < 3 || state.overlay_kind() != "game" || state.selected() == index } {
+                focus_shadow (
+                    ${ state.selected() == index && state.item(index).is_some_and(|item| item.enabled()) },
+                    Card,
+                    metrics
+                )
+            }
         }
     }
 }
@@ -1310,7 +1945,7 @@ fn action_glyph(action: crate::model::MenuAction) -> ActionGlyph {
         ShowCoreDetails => ActionGlyph::Core,
         ShowFirmwareDetails => ActionGlyph::Firmware,
         ShowSaveDetails | ShowSaveManager | ShowStorage => ActionGlyph::Storage,
-        FileManager => ActionGlyph::Library,
+        FileManager | CycleShelf => ActionGlyph::Library,
         ShowPower | Poweroff | AutoLock | AutoSuspend => ActionGlyph::Power,
         Reboot => ActionGlyph::Restart,
         ShowExit | Exit | KeepNetworkExit => ActionGlyph::Exit,
@@ -1540,7 +2175,13 @@ fn overlay_label(state: model!(Launcher), index: Option<usize>) -> Entity {
                                 } else if text.saves().active() {
                                     text.saves().heading()
                                 } else if text.configuration().active() {
-                                    if text.configuration().section() == howff_menu::configuration::Section::Confirm { "游戏设置".into() } else { text.configuration().heading() }
+                                    if text.configuration().section()
+                                        == howff_menu::configuration::Section::Confirm
+                                    {
+                                        "游戏设置".into()
+                                    } else {
+                                        text.configuration().heading()
+                                    }
                                 } else {
                                     text.overlay_title()
                                 }
@@ -1551,13 +2192,76 @@ fn overlay_label(state: model!(Launcher), index: Option<usize>) -> Entity {
                         )
                 }
             },
-            ${ index.map_or(SHELL_TEXT, |index| action_foreground(&state, index)) },
+            ${
+                index
+                    .map_or_else(
+                        || {
+                            if state.overlay_kind() == "game" || state.saves().active() {
+                                FOREGROUND
+                            } else {
+                                SHELL_TEXT
+                            }
+                        },
+                        |index| action_foreground(&state, index),
+                    )
+            },
             TITLE_SIZE,
             if index.is_none() { Start } else { Center },
             LABEL_LEADING,
             if index.is_none() { 1 } else { 2 }
         )
     }
+}
+
+const STRIP_LIMIT: usize = 6;
+
+#[compose]
+fn favorite_strip(state: model!(DisplayState), deck: model!(Deck), metrics: Metrics) -> Entity {
+    let width = if metrics.compact { 46 } else { 64 };
+    let height = if metrics.compact { 30 } else { 42 };
+    ui! {
+        Row (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            column_gap: metrics.gap
+        ) [
+            mirui::ui::IgnoreHitTest,
+        ] {
+            walk ${
+                // Bind on the way into the catalog and retain through its return.
+                if deck.strip_bound() {
+                    let rows = state.entries().entries().filter(|(_, row)| !row.directory());
+                    if state.shelf().rack() {
+                        let mut strip = rows.collect::<Vec<_>>();
+                        strip.sort_unstable_by_key(|(_, row)| row.index());
+                        strip.truncate(STRIP_LIMIT);
+                        strip
+                    } else {
+                        rows.take(STRIP_LIMIT).collect::<Vec<_>>()
+                    }
+                } else {
+                    Vec::new()
+                }
+            } with item by item.0 {
+                Column (width: width, height: height, min_width: 0) {
+                    View (grow: 1.0, min_height: 0, padding: Padding::all(3), bg_color: PANEL) {
+                        strip_cover (item.1, width - 6, height - 8)
+                    }
+                    View (height: 2, shrink: 0.0, bg_color: DIALOG_SHADOW)
+                }
+            }
+        }
+    }
+}
+
+// Align both layers to the same pixel before handing the composition to a modal.
+fn shelf_edge(height: Fixed, expansion: Fixed) -> Fixed {
+    (height * shelf_share(expansion)).round()
 }
 
 #[compose]
@@ -1568,16 +2272,29 @@ fn shelf_viewport(state: model!(DisplayState), deck: model!(Deck), metrics: Metr
         network_only: false,
     };
     ui! {
-        Column (position: Position::Absolute, width: Dimension::percent(100), top: 0, height: ${ Dimension::Percent(shelf_share(deck.expansion()) * Fixed::from_int(100)) }, clip_children: true, min_height: 0, container: true) {
-            Column (position: Position::Absolute, top: 0, width: Dimension::percent(100), height: @(id("launcher_deck").height as height) { height }, transform: ${ super::deck::shelf_transform(deck.expansion(), deck.height()) }, padding: Padding::all(metrics.gap / 2), min_height: 0) [ActorScope::Layer(Layer::Shelf)] {
-                shelf_snapshot_page (route, state, metrics)
-            }
+        Column (
+            position: Position::Absolute,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            clip_children: true,
+            min_height: 0,
+            container: true
+        ) [
+            ActorScope::Layer(Layer::Shelf),
+        ] {
+            shelf_snapshot_page (route, state, deck, metrics)
         }
     }
 }
 
 #[compose]
-fn shelf_snapshot_page(route: PageKey, state: model!(DisplayState), metrics: Metrics) -> Entity {
+fn shelf_snapshot_page(
+    route: PageKey,
+    state: model!(DisplayState),
+    deck: model!(Deck),
+    metrics: Metrics,
+) -> Entity {
     let frozen = res!(super::suspension::Runtime).with(|runtime| runtime.model.clone());
     let image = frozen.clone();
     let body = ui! {
@@ -1588,38 +2305,87 @@ fn shelf_snapshot_page(route: PageKey, state: model!(DisplayState), metrics: Met
             min_height: 0,
             container: true
         ) {
+            // Clip the inactive shelf without collapsing its measured children.
             Column (
-                id: "shelf_snapshot_source",
-                grow: 1.0,
-                min_width: 0,
-                min_height: 0,
-                visible: ${ !frozen.hidden() }
+                position: Position::Absolute,
+                top: 0,
+                width: Dimension::percent(100),
+                height: ${
+                    if deck.expansion() < STRIP_START {
+                        Dimension::percent(100)
+                    } else {
+                        Dimension::from(0)
+                    }
+                },
+                clip_children: true,
+                container: true
             ) [
-                super::suspension::ShelfSource,
                 super::cache::SettledLayerCache {
                     state: state.clone(),
                     backdrop: true,
                 },
             ] {
-                library (route.library, state, metrics)
+                Column (
+                    position: Position::Absolute,
+                    top: 0,
+                    width: Dimension::percent(100),
+                    height: @(id("launcher_deck").height as height) { height },
+                    transform: ${ super::deck::shelf_transform(deck.expansion(), deck.height()) },
+                    padding: Padding::all(metrics.gap / 2),
+                    min_height: 0
+                ) {
+                    library (route.library, state, metrics)
+                }
             }
-            View (
+            // Move the thumbnail surface as one layer. Its capture size stays constant.
+            Column (
                 position: Position::Absolute,
-                left: 0,
                 top: 0,
                 width: Dimension::percent(100),
-                height: Dimension::percent(100)
+                height: ${ Dimension::from(shelf_edge(deck.height(), Fixed::ONE).to_int()) },
+                visible: ${ deck.expansion() >= STRIP_START },
+                transform: ${
+                    {
+                        let scale = deck.expansion();
+                        let center = (shelf_edge(deck.height(), scale)
+                            - shelf_edge(deck.height(), Fixed::ONE)) / 2;
+                        mirui::types::Transform::translate(Fixed::ZERO, center)
+                            .compose(&mirui::types::Transform::scale(scale, scale))
+                    }
+                }
             ) [
                 mirui::ui::IgnoreHitTest,
             ] {
-                walk ${ image.token().into_iter() } with revision by revision {
-                    Image (
-                        width: Dimension::percent(100),
-                        height: Dimension::percent(100),
-                        src: super::suspension::texture_token(revision)
-                    ) [
-                        mirui::ui::IgnoreHitTest,
-                    ]
+                Column (
+                    id: "shelf_snapshot_source",
+                    container: true,
+                    grow: 1.0,
+                    min_width: 0,
+                    min_height: 0,
+                    visible: ${ !frozen.hidden() }
+                ) [
+                    mirui::ui::OffscreenRender::default(),
+                ] {
+                    favorite_strip (state, deck, metrics)
+                }
+                View (
+                    position: Position::Absolute,
+                    left: 0,
+                    top: 0,
+                    width: Dimension::percent(100),
+                    height: Dimension::percent(100)
+                ) [
+                    mirui::ui::IgnoreHitTest,
+                ] {
+                    walk ${ image.token().into_iter() } with revision by revision {
+                        Image (
+                            width: Dimension::percent(100),
+                            height: Dimension::percent(100),
+                            src: super::suspension::texture_token(revision)
+                        ) [
+                            mirui::ui::IgnoreHitTest,
+                        ]
+                    }
                 }
             }
         }
@@ -1632,9 +2398,40 @@ fn shelf_snapshot_page(route: PageKey, state: model!(DisplayState), metrics: Met
 #[compose]
 fn catalog_viewport(state: model!(DisplayState), deck: model!(Deck), metrics: Metrics) -> Entity {
     ui! {
-        Column (visible: ${ deck.expansion() > Fixed::ZERO }, position: Position::Absolute, width: Dimension::percent(100), top: 0, height: ${ Dimension::Percent(catalog_share(deck.expansion()) * Fixed::from_int(100)) }, transform: ${ mirui::types::Transform::translate(Fixed::ZERO, deck.height() * shelf_share(deck.expansion())) }, clip_children: true, min_height: 0, container: true) {
-            Column (position: Position::Absolute, top: 0, width: Dimension::percent(100), height: @(id("launcher_deck").height as height) { height * FULL }, transform: ${ transform(deck.expansion(), deck.height() * FULL) }, padding: Padding::all(metrics.gap), min_height: 0) [ActorScope::Layer(Layer::Catalog)] {
-                PageView (grow: 1.0, min_height: 0, page: ${ state.page_key() }, transition: ${ state.transition() }) on CreatePage(create_library::callback(state.clone(), metrics))
+        Column (
+            visible: ${ deck.expansion() > Fixed::ZERO },
+            position: Position::Absolute,
+            width: Dimension::percent(100),
+            top: 0,
+            height: ${ Dimension::from((deck.height() - shelf_edge(deck.height(), Fixed::ONE)).to_int()) },
+            transform: ${
+                mirui::types::Transform::translate(
+                    Fixed::ZERO,
+                    shelf_edge(deck.height(), deck.expansion()),
+                )
+            },
+            clip_children: true,
+            min_height: 0,
+            container: true,
+            bg_color: BACKGROUND
+        ) {
+            Column (
+                position: Position::Absolute,
+                top: 0,
+                width: Dimension::percent(100),
+                height: @(id("launcher_deck").height as height) { height * FULL },
+                transform: ${ transform(deck.expansion(), deck.height() * FULL) },
+                padding: Padding::all(metrics.gap),
+                min_height: 0
+            ) [
+                ActorScope::Layer(Layer::Catalog),
+            ] {
+                PageView (
+                    grow: 1.0,
+                    min_height: 0,
+                    page: ${ state.page_key() },
+                    transition: ${ state.transition() }
+                ) on CreatePage(create_library::callback(state.clone(), metrics))
             }
         }
     }

@@ -9,8 +9,8 @@ use crate::launcher::configuration::Editor;
 use howff_menu::configuration::Section;
 use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
 use mirui::prelude::*;
-use mirui::ui::widgets::page_view::{CreatePage, PageView};
-use mirui::ui::widgets::{Image, Text, TextAlign::Start};
+use mirui::ui::widgets::TextAlign::Start;
+use mirui::ui::widgets::page_view::CreatePage;
 
 #[component]
 pub(super) struct ConfigScroll {

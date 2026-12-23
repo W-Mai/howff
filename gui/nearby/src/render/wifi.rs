@@ -10,8 +10,8 @@ use crate::launcher::Launcher;
 use howff_menu::wifi::Page;
 use mirui::prelude::*;
 use mirui::ui::widgets::TextAlign::{Center, Start};
-use mirui::ui::widgets::page_view::{CreatePage, PageView};
-use mirui::ui::widgets::{Image, Text, TextEditing};
+use mirui::ui::widgets::TextEditing;
+use mirui::ui::widgets::page_view::CreatePage;
 
 #[component]
 pub(super) struct LoadingTrack;
@@ -70,10 +70,10 @@ pub(super) fn panel_contents(state: model!(Launcher), metrics: Metrics) -> Entit
                 text_block (${ notice.wifi_text(1) }, WARNING, BODY_SIZE, Start, 0, 2)
             }
             match ${ state.wifi_page() } {
-                Page :: Password | Page :: Hidden => {
+                Page::Password | Page::Hidden => {
                     keyboard (state, metrics)
                 }
-                Page :: List => {
+                Page::List => {
                     scan_label (state)
                     Column (grow: 1.0, min_height: 0, min_width: 0, row_gap: metrics.gap) {
                         walk ${ state.wifi_window() } with index by index {
@@ -81,7 +81,7 @@ pub(super) fn panel_contents(state: model!(Launcher), metrics: Metrics) -> Entit
                         }
                     } on SizeChanged { state.wifi_height(event.new.height, metrics.wifi_row_extent(), metrics.gap); }
                 }
-                Page :: Connecting | Page :: Cancelling | Page :: Restoring => {
+                Page::Connecting | Page::Cancelling | Page::Restoring => {
                     progress (state, metrics)
                 }
                 _ => {
@@ -113,10 +113,10 @@ fn options(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
         Column (grow: 1.0, min_height: 0, min_width: 0, row_gap: metrics.gap) {
             match ${ state.wifi_page() } {
-                Page :: Info | Page :: Details | Page :: Success => {
+                Page::Info | Page::Details | Page::Success => {
                     facts (state, metrics)
                 }
-                Page :: Off => {
+                Page::Off => {
                     text_block (
                         "Wi-Fi 已关闭",
                         FOREGROUND,
@@ -126,7 +126,7 @@ fn options(state: model!(Launcher), metrics: Metrics) -> Entity {
                         2
                     )
                 }
-                Page :: Empty => {
+                Page::Empty => {
                     text_block (
                         "还没发现网络",
                         FOREGROUND,
@@ -136,7 +136,7 @@ fn options(state: model!(Launcher), metrics: Metrics) -> Entity {
                         2
                     )
                 }
-                Page :: Busy => {
+                Page::Busy => {
                     text_block (
                         "无线网络正在使用中",
                         FOREGROUND,
@@ -146,7 +146,7 @@ fn options(state: model!(Launcher), metrics: Metrics) -> Entity {
                         2
                     )
                 }
-                Page :: Forget => {
+                Page::Forget => {
                     text_block (${ ssid.wifi_text(0) }, FOREGROUND, TITLE_SIZE, Start, 0, 2)
                     text_block (
                         "删除此网络保存的连接信息",
@@ -703,13 +703,13 @@ pub(super) fn hints(state: model!(Launcher), metrics: Metrics) -> Entity {
                     control_key ("B", metrics, false)
                     control_label ("返回", metrics)
                     match ${ state.wifi_page() } {
-                        Page :: List => {
+                        Page::List => {
                             control_key ("X", metrics, false)
                             control_label ("刷新", metrics)
                             control_key ("Y", metrics, false)
                             control_label ("网络信息", metrics)
                         }
-                        Page :: Password | Page :: Hidden => {
+                        Page::Password | Page::Hidden => {
                             control_key ("X", metrics, false)
                             control_label ("删除", metrics)
                             control_key ("Y", metrics, false)

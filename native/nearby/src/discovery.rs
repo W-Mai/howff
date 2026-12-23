@@ -34,14 +34,20 @@ fn field(text: &str) -> String {
 pub(crate) fn host_fields(state: &State) -> String {
     let owner = crate::identity::local_name().unwrap_or_else(|| howff_menu::brand::NAME.into());
     let context = read::<Context>(&state.root().join("context.json")).ok();
-    let game = context.as_ref().map_or("", |c| c.title.as_str());
+    let game = context.as_ref().map_or(String::new(), |c| {
+        if let Some((_, time)) = &c.room_checkpoint {
+            format!("{time} {}", c.title)
+        } else {
+            c.title.clone()
+        }
+    });
     let key = context
         .as_ref()
         .and_then(|c| portable_key(&c.game_path, &crate::platform::content::roots().ok()?));
     format!(
         "device_name={}\nmanufacturer=Howff\nmodel_name={}\nmodel_number={}\nserial_number={}\n",
         field(&owner),
-        field(if game.is_empty() { "Howff" } else { game }),
+        field(if game.is_empty() { "Howff" } else { &game }),
         key.as_ref()
             .map(|key| crate::identity::encode(key))
             .as_deref()

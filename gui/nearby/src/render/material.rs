@@ -7,6 +7,7 @@ use super::{artwork::CoverBounds, consoles::Platform, state::DisplayRuntime};
 #[component]
 pub(super) enum CardOrigin {
     Shelf(super::rows::RowHandle),
+    Rack(super::rows::RowHandle),
     Preview(super::state::DisplayHandle),
     Retiring,
 }
@@ -88,10 +89,19 @@ pub(super) fn measure_source() {}
 #[view(component = CardPlacement)]
 pub(super) fn card_placement() {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Flight {
+    pub origin: Rect,
+    pub shelf_index: Option<usize>,
+}
+
 #[model]
 pub(super) struct CardFace {
     #[observe]
     pub epoch: u64,
+    #[observe]
+    pub flight: Option<Flight>,
+    key: String,
     #[observe]
     pub origin: Option<Rect>,
     #[observe]
@@ -103,8 +113,10 @@ pub(super) struct CardFace {
     #[observe]
     pub title: String,
     pub cover: model!(owned CoverBounds),
+    pub reverse: model!(owned CoverBounds),
     sleeve: super::binding::Pose,
     cartridge: super::cartridge::Pose,
+    rack_shell: bool,
     source: Option<Entity>,
     lookup: Option<(u64, u8)>,
 }
@@ -114,13 +126,17 @@ impl Default for CardFace {
         Self {
             origin: None,
             epoch: 0,
+            flight: None,
+            key: String::new(),
             panel: None,
             shelf: false,
             platform: Platform::Unknown,
             title: String::new(),
             cover: CoverBounds::default().into(),
+            reverse: CoverBounds::default().into(),
             sleeve: Default::default(),
             cartridge: Default::default(),
+            rack_shell: false,
             source: None,
             lookup: None,
         }
@@ -135,7 +151,18 @@ impl CardFace {
     pub fn cartridge_pose(&self) -> super::cartridge::Pose {
         self.cartridge
     }
-    fn capture_cartridge(&mut self, pose: super::cartridge::Pose) {
+    fn carry(&mut self, key: String, flight: Option<Flight>) {
+        self.key = key;
+        self.flight = flight;
+    }
+    fn matches_game(&self, key: &str) -> bool {
+        self.key == key
+    }
+    pub fn rack_shell(&self) -> bool {
+        self.shelf && self.rack_shell
+    }
+    fn capture_cartridge(&mut self, pose: super::cartridge::Pose, rack: bool) {
+        self.rack_shell = rack;
         self.cartridge = pose;
     }
     fn capture_pose(&mut self, pose: super::binding::Pose) {
@@ -183,6 +210,8 @@ impl CardFace {
         self.origin = None;
         self.panel = None;
         self.title.clear();
+        self.key.clear();
+        self.flight = None;
         self.source = None;
     }
 }
@@ -195,8 +224,49 @@ pub(super) fn retain_card_face(world: &mut mirui::ecs::World) {
     let shelf = runtime.shelf.clone();
     let face = runtime.card_face.clone();
     let popup = launcher.popup();
-    if face.origin().is_some() {
-        if popup.cartridge() && face.epoch() == popup.card_epoch() {
+    let transfer = launcher.transporting();
+    if !transfer && !popup.cartridge() && face.origin().is_none() {
+        return;
+    }
+    let tab = launcher.tab();
+    let selected = shelf.selected();
+    let key = if tab == 0 {
+        shelf.selected_game_key()
+    } else {
+        runtime.catalog.selected_game_key()
+    };
+    let key = key.unwrap_or_default();
+    let playing = transfer && launcher.carries(&key);
+    let flight = |origin| {
+        (playing && !popup.mounted()).then_some(Flight {
+            origin,
+            shelf_index: if tab == 0 { selected } else { None },
+        })
+    };
+    if let Some(origin) = face.origin() {
+        if playing && face.matches_game(&key) {
+            // Cold layout can publish geometry one tick before the artwork lease.
+            if !face.cover().bound()
+                && let Some(source) = face.pinned_source()
+            {
+                match world.get::<CardOrigin>(source) {
+                    Some(CardOrigin::Preview(display)) => {
+                        face.cover().share_artwork(&display.cover_bounds())
+                    }
+                    Some(CardOrigin::Shelf(row) | CardOrigin::Rack(row))
+                        if selected == Some(row.index()) =>
+                    {
+                        face.cover().share_artwork(&row.cover_bounds())
+                    }
+                    _ => {}
+                }
+            }
+            if face.flight() != flight(origin) {
+                face.carry(key, flight(origin));
+            }
+            return;
+        }
+        if !transfer && popup.cartridge() && face.epoch() == popup.card_epoch() {
             if let Some(source) = face.pinned_source()
                 && popup.closing()
             {
@@ -211,37 +281,36 @@ pub(super) fn retain_card_face(world: &mut mirui::ecs::World) {
         }
         face.release();
         face.cover().clear_artwork();
+        face.reverse().clear_artwork();
     }
     // A freshly mounted source publishes geometry after its first layout.
     // A second lookup consumes that publication; later frames use the normal popup.
     let epoch = popup.card_epoch();
-    if !popup.cartridge()
-        || popup.closing()
-        || popup.progress() >= Fixed::HALF
-        || face.lookup_count(epoch) >= 2
-    {
-        return;
+    if transfer {
+        if !playing {
+            return;
+        }
+    } else {
+        if !popup.cartridge()
+            || popup.closing()
+            || popup.progress() >= Fixed::HALF
+            || face.lookup_count(epoch) >= 2
+            || !popup.card_matches(&key)
+        {
+            return;
+        }
+        face.record_lookup(epoch);
     }
-    face.record_lookup(epoch);
-    let tab = launcher.tab();
-    let selected = shelf.selected();
-    let shelf_matches = tab == 0
-        && shelf
-            .selected_game_key()
-            .is_some_and(|key| popup.card_matches(&key));
     let mut retained = None;
     for (entity, source) in world.query::<CardOrigin>().iter() {
         let (title, platform, cover) = match source {
-            CardOrigin::Shelf(row)
-                if shelf_matches && selected == Some(row.index()) && !row.directory() =>
+            CardOrigin::Shelf(row) | CardOrigin::Rack(row)
+                if tab == 0 && selected == Some(row.index()) && !row.directory() =>
             {
                 (row.label(true), row.platform(), row.cover_bounds())
             }
             CardOrigin::Preview(display)
-                if tab == 1
-                    && display
-                        .selected_game_key()
-                        .is_some_and(|key| popup.card_matches(&key)) =>
+                if tab == 1 && display.selected_game_key().as_deref() == Some(&key) =>
             {
                 (
                     display.reading_title(false),
@@ -252,7 +321,7 @@ pub(super) fn retain_card_face(world: &mut mirui::ecs::World) {
             _ => continue,
         };
         // Capture the shell at the displayed pose. The slot's focus bounds stay put.
-        let (geometry_source, shadow) = if matches!(source, CardOrigin::Shelf(_)) {
+        let (geometry_source, shadow) = if let CardOrigin::Shelf(row) = source {
             let Some(target) = world
                 .get::<mirui::ui::Children>(entity)
                 .and_then(|children| {
@@ -265,8 +334,11 @@ pub(super) fn retain_card_face(world: &mut mirui::ecs::World) {
             else {
                 continue;
             };
-            face.capture_cartridge(shelf.shelf().pose(selected.unwrap_or_default(), false));
+            face.capture_cartridge(row.pose(), false);
             (target, Fixed::from_int(super::shelf::SHADOW))
+        } else if let CardOrigin::Rack(row) = source {
+            face.capture_cartridge(row.pose(), true);
+            (entity, Fixed::ZERO)
         } else {
             (entity, Fixed::ZERO)
         };
@@ -300,7 +372,9 @@ pub(super) fn retain_card_face(world: &mut mirui::ecs::World) {
     if let Some((entity, rect, title, platform, cover)) = retained {
         // The modal snapshot must retain the real card through the handoff back to live UI.
         face.cover().share_artwork(&cover);
+        face.reverse().share_artwork(&cover);
         face.pin(rect, title, platform, entity, tab == 0, popup.card_epoch());
+        face.carry(key, flight(rect));
     }
 }
 
@@ -349,7 +423,7 @@ pub(super) fn cartridge_pose(
     pose.tx = mix(origin.x + origin.w / 2, panel.x + panel.w / 2, carriage) + side * rise * arc / 2
         - (local.x + local.w / 2);
     let center_y = mix(origin.y + origin.h / 2, panel.y + panel.h / 2, carriage);
-    let half_height = (rotation.m10.abs() * projected + rotation.m11.abs() * height) / 2;
+    let half_height = (pose.m10.abs() * local.w + pose.m11.abs() * local.h) / 2;
     let headroom = (center_y - half_height - origin.y.min(panel.y) / 2).max(Fixed::ZERO);
     let lift = rise * arc;
     let lift = if lift + headroom > Fixed::ZERO {
@@ -357,7 +431,7 @@ pub(super) fn cartridge_pose(
     } else {
         Fixed::ZERO
     };
-    pose.ty = center_y - lift - (local.y + local.h / 2);
+    pose.ty = (center_y - lift).max(half_height) - (local.y + local.h / 2);
     pose
 }
 
@@ -397,13 +471,15 @@ pub(super) fn charge_opacity(deck: &super::deck::DeckHandle) -> Fixed {
 
 #[derive(Clone)]
 enum Source {
-    Popup(crate::launcher::popup::PresenceHandle, CardFaceHandle),
+    Popup(
+        crate::launcher::popup::PresenceHandle,
+        CardFaceHandle,
+        crate::launcher::saves::ManagerHandle,
+    ),
     Front(crate::launcher::popup::PresenceHandle, CardFaceHandle),
     Room(super::deck::DeckHandle),
     SaveDialog(crate::launcher::saves::ManagerHandle),
     Confirmation(crate::launcher::confirmation::ConfirmationHandle),
-    #[cfg(target_os = "linux")]
-    InGame(super::ingame::OverlayHandle),
 }
 
 #[component]
@@ -419,14 +495,6 @@ impl PanelMotion {
             previous: None,
         }
     }
-    #[cfg(target_os = "linux")]
-    pub(super) fn in_game(model: super::ingame::OverlayHandle) -> Self {
-        Self {
-            source: Source::InGame(model),
-            previous: None,
-        }
-    }
-
     pub(super) fn save_dialog(model: crate::launcher::saves::ManagerHandle) -> Self {
         Self {
             source: Source::SaveDialog(model),
@@ -441,9 +509,10 @@ impl PanelMotion {
     pub(super) fn popup(
         model: crate::launcher::popup::PresenceHandle,
         face: CardFaceHandle,
+        album: crate::launcher::saves::ManagerHandle,
     ) -> Self {
         Self {
-            source: Source::Popup(model, face),
+            source: Source::Popup(model, face, album),
             previous: None,
         }
     }
@@ -522,9 +591,9 @@ fn tilt_panels(
     nodes: query!(Entity, mut PanelMotion, optional mirui::ui::OffscreenRender, optional ComputedRect),
     commands: commands!(),
 ) {
-    for (entity, motion, output, rect) in nodes {
+    for (entity, mut motion, output, rect) in nodes {
         let (pose, opacity) = match &motion.source {
-            Source::Popup(model, face) => {
+            Source::Popup(model, face, _) => {
                 cartridge_appearance(model, face, rect.map(|rect| rect.0), false)
                     .unwrap_or_else(|| popup_appearance(model.progress(), model.arrival()))
             }
@@ -562,10 +631,17 @@ fn tilt_panels(
             }
             Source::SaveDialog(model) => confirmation_pose(model.dialog_progress()),
             Source::Confirmation(model) => confirmation_pose(model.progress()),
-            #[cfg(target_os = "linux")]
-            Source::InGame(model) => confirmation_pose(model.progress()),
         };
-        if output.is_none_or(|output| output.opacity != opacity) {
+        // Album photos own their cached surfaces. Composite them directly once
+        // the panel no longer needs group opacity or a common transform.
+        let direct = opacity == u8::MAX
+            && pose == Transform::IDENTITY
+            && matches!(&motion.source,Source::Popup(_,_,album) if album.active());
+        if direct {
+            if output.is_some() {
+                commands.remove::<mirui::ui::OffscreenRender>(entity);
+            }
+        } else if output.is_none_or(|output| output.opacity != opacity) {
             commands.insert(
                 entity,
                 mirui::ui::OffscreenRender::default().with_opacity(opacity),

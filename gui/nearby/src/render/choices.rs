@@ -11,16 +11,17 @@ use super::{
 };
 use crate::model::Page;
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
 use mirui::ui::widgets::TextAlign::Center;
+
+pub(super) const MODE_CARDS: [(usize, &str, &str); 2] = [
+    (0, "仅组网", "连接附近的掌机"),
+    (1, "选择游戏", "从游戏库选择"),
+];
 
 #[compose]
 pub(super) fn choice(view: PageKey, state: model!(DisplayState), metrics: Metrics) -> Entity {
     let cards = if view.page == Page::Mode {
-        [
-            (0, "仅组网", "连接附近的掌机"),
-            (1, "选择游戏", "从游戏库选择"),
-        ]
+        MODE_CARDS
     } else if view.network_only {
         [
             (0, "创建房间", "邀请好友连接你的掌机"),
@@ -111,7 +112,11 @@ pub(super) fn choice(view: PageKey, state: model!(DisplayState), metrics: Metric
                         min_height: 0,
                         bg_color: ${ if state.button_motion().at(2) >= Fixed::HALF { ACCENT_DIM } else { PANEL } },
                         transform: ${ button_transform(&state, 2, metrics) },
-                        padding: Padding { left: 6.into(), right: 6.into(), ..Default::default() },
+                        padding: Padding {
+                            left: 6.into(),
+                            right: 6.into(),
+                            ..Default::default()
+                        },
                         align: AlignItems::Center
                     ) [
                         FocusTarget::fixed(2).scoped(view.page),

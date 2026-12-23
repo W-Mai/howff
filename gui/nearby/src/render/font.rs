@@ -1,4 +1,4 @@
-use super::style::{FONT, TITLE_FONT};
+use super::style::{FONT_KEY, TITLE_FONT_KEY};
 use mirui::app::RendererFactory;
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, mirx::MirxFontProvider};
@@ -22,7 +22,7 @@ fn load(bytes: &'static [u8], size: u16) -> Result<Font, String> {
     let provider = MirxFontProvider::from_payload(face.payload(), &limits)
         .map_err(|error| format!("Menu font face: {error:?}"))?;
     Ok(Font {
-        family: "Nearby Pixel",
+        family: "Nearby Pixel".into(),
         size,
         provider: Rc::new(provider),
     })
@@ -34,16 +34,16 @@ pub(super) fn install<B: Surface, F: RendererFactory<B>>(
     let menu = load(MENU_BYTES, 12)?;
     let title = load(TITLE_BYTES, 24)?;
     let fonts = FontManager::new(mirui::core::cache::MaxSize::Unbound, menu.clone());
-    fonts.add_static(FONT.cache_key(), menu);
-    fonts.add_static(TITLE_FONT.cache_key(), title);
-    app.with_fonts(fonts);
+    fonts.add_static(FONT_KEY, menu);
+    fonts.add_static(TITLE_FONT_KEY, title);
+    app.set_fonts(fonts);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::style::{Metrics, font};
+    use crate::render::style::{FONT, Metrics, TITLE_FONT, font};
 
     #[test]
     fn pixel_faces_cover_the_catalog_charset_at_native_sizes() {

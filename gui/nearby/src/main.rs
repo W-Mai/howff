@@ -108,8 +108,10 @@ fn snapshot(
     let view: model::View = serde_json::from_reader(File::open(input).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     let surface = FramebufSurface::with_format(size[0], size[1], ColorFormat::RGBA8888, |_, _| {});
-    let mut app = App::new(surface);
-    app.with_default_widgets().with_default_systems();
+    let mut app = App::builder(surface)
+        .with_config(crate::render::APP_CONFIG)
+        .build();
+    app.with_default_systems();
     render::install(&mut app)?;
     if let Some(palette) = std::env::var("HOWFF_THEME")
         .ok()
@@ -151,8 +153,10 @@ fn benchmark() -> Result<(), String> {
             FramebufSurface::with_format(640, 480, ColorFormat::BGRA8888, move |_, area| {
                 *output.borrow_mut() += u32::from(area.width()) * u32::from(area.height());
             });
-        let mut app = App::new(surface);
-        app.with_default_widgets().with_default_systems();
+        let mut app = App::builder(surface)
+            .with_config(crate::render::APP_CONFIG)
+            .build();
+        app.with_default_systems();
         render::install(&mut app)?;
         let mut view = model::View::default();
         if name == "room_focus" {
@@ -268,7 +272,9 @@ fn live() -> Result<(), String> {
                 }
             },
         );
-        App::new(surface)
+        App::builder(surface)
+            .with_config(crate::render::APP_CONFIG)
+            .build()
     };
     #[cfg(feature = "gpu")]
     let mut app = {
@@ -288,9 +294,12 @@ fn live() -> Result<(), String> {
             "{}",
             serde_json::json!({"renderer":surface.renderer_name(),"backend":"sdl-gpu","video":std::env::var("SDL_VIDEODRIVER").ok()})
         );
-        App::with_factory(surface, gpu_factory()?)
+        App::builder(surface)
+            .with_factory(gpu_factory()?)
+            .with_config(render::APP_CONFIG)
+            .build()
     };
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
     platform::record_init("before_fonts", serde_json::json!({}))
         .map_err(|error| error.to_string())?;
     render::install(&mut app)?;
@@ -305,6 +314,8 @@ fn live() -> Result<(), String> {
     let preferences = sound::install(&mut app);
     let sound = sound::register(&mut app)?;
     let launcher = render::launcher(&mut app);
+    let mut chime =
+        sound::bind_transport(&launcher, app.audio().ok_or("Audio plugin is unavailable")?)?;
     let input_sound = sound.clone();
     launcher
         .on_effect(move |_: &launcher::InvalidInput| input_sound.invalid_input())
@@ -384,6 +395,7 @@ fn live() -> Result<(), String> {
     let mut next_frame = Instant::now();
     let mut first_frame_sent = false;
     let mut presented_generation = None;
+    let mut inserted_generation = None;
     let mut game_menu_opening = input::GameMenuOpening::default();
     let mut metrics = FrameMetrics::default();
     let mut sleeping_view = None;
@@ -405,7 +417,11 @@ fn live() -> Result<(), String> {
                 Ok(next) => {
                     sound.favorite_result(next.library.favorite_change.as_ref());
                     power.update(&next, now);
+                    let returning = next.launcher.returning;
                     latest = Some(next);
+                    if returning {
+                        break;
+                    }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
@@ -460,7 +476,10 @@ fn live() -> Result<(), String> {
         }
         if scene.is_some() && !power.standby() && !rendered && Instant::now() >= next_frame {
             let frame_start = Instant::now();
-            next_frame = frame_start + power.interval(FRAME_INTERVAL);
+            // Keep the refresh deadline independent of scheduler and vblank jitter.
+            // Drop accumulated debt after an overrun, including a wake from standby.
+            let interval = power.interval(FRAME_INTERVAL);
+            next_frame = (next_frame + interval).max(frame_start);
             render::tick(&mut app)?;
             metrics.record(frame_start, false);
             if let Some(error) = flush_error.borrow_mut().take() {
@@ -474,6 +493,16 @@ fn live() -> Result<(), String> {
             thread::sleep(Duration::from_millis(2));
             continue;
         };
+        let inserting = view.as_ref().is_some_and(|v| v.launcher.inserting);
+        if rendered
+            && (!cfg!(feature = "sound") || chime.after_frame(inserting, Instant::now()))
+            && inserted_generation != Some(generation)
+            && inserting
+            && launcher.tray().is_some_and(|pose| pose.seated)
+        {
+            input::send(generation.bind(serde_json::json!({"event":"inserted"})))?;
+            inserted_generation = Some(generation);
+        }
         for request in shelf_layouts.borrow_mut().drain(..) {
             input::send(request.generation.bind(request))?;
         }
@@ -547,7 +576,9 @@ fn live() -> Result<(), String> {
                     )?;
                 }
                 launcher::Intent::Game { key, multiplayer } => {
-                    sound.input(model::Action::Confirm, render::now(&app));
+                    if multiplayer {
+                        sound.input(model::Action::Confirm, render::now(&app));
+                    }
                     if let Some(scene) = &scene {
                         scene.press(render::now(&app));
                     }
@@ -565,7 +596,11 @@ fn live() -> Result<(), String> {
                 if action == model::Action::Theme {
                     action = model::Action::Auxiliary;
                 }
-                sound.input(action, render::now(&app));
+                if launcher.management().editing() && action == model::Action::Confirm {
+                    sound.key_pressed();
+                } else {
+                    sound.input(action, render::now(&app));
+                }
                 let previous = launcher.menu_selection();
                 launcher.management_input(action);
                 sound.focus_changed(previous, launcher.menu_selection(), render::now(&app));
@@ -616,9 +651,9 @@ fn live() -> Result<(), String> {
             {
                 match menu_action {
                     model::MenuAction::CycleTheme => {
-                        settings.cycle_theme();
-                        app.set_theme(settings.palette().theme())
-                            .map_err(|e| format!("Theme: {e:?}"))?;
+                        if let Some(current) = scene.as_ref() {
+                            render::switch_palette(&mut app, current)?;
+                        }
                     }
                     model::MenuAction::ToggleSound => {
                         let mut preferences = settings.sound();
@@ -702,8 +737,11 @@ fn gpu_probe(output: &Path, input: Option<&Path>) -> Result<(), String> {
     if renderer != "opengles2" {
         return Err(format!("Expected GLES acceleration, found {renderer}"));
     }
-    let mut app = App::with_factory(surface, gpu_factory()?);
-    app.with_default_widgets().with_default_systems();
+    let mut app = App::builder(surface)
+        .with_factory(gpu_factory()?)
+        .with_config(render::APP_CONFIG)
+        .build();
+    app.with_default_systems();
     render::install(&mut app)?;
     let view = if let Some(input) = input {
         serde_json::from_reader(File::open(input).map_err(|e| e.to_string())?)
@@ -752,8 +790,13 @@ fn run() -> Result<(), String> {
         #[cfg(all(target_os = "linux", not(feature = "gpu")))]
         [argument] if argument == "--probe" => {
             let panel = platform::Framebuffer::open().map_err(|e| e.to_string())?;
-            let mut app = App::headless(panel.width, panel.height);
-            app.with_default_widgets().with_default_systems();
+            let mut app = App::builder(mirui::surface::framebuf::FramebufSurface::headless(
+                panel.width,
+                panel.height,
+            ))
+            .with_config(crate::render::APP_CONFIG)
+            .build();
+            app.with_default_systems();
             render::install(&mut app)?;
             println!(
                 "{}",

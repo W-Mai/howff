@@ -1,20 +1,35 @@
 --- a/tasks/task_save.c
 +++ b/tasks/task_save.c
 @@ -503,0 +504,5 @@
-+#ifdef __linux__
 +#include "../howff_game_control.h"
++#ifdef __linux__
 +#include "../howff_game_save.inc"
 +#endif
 +
-@@ -1108,0 +1114,3 @@
+@@ -798 +804,3 @@
+-            if (state->state_slot < 0)
++            if (state->state_slot == -2 || state->state_slot == -3)
++               strlcpy(msg, "已载入定时存档", sizeof(msg));
++            else if (state->state_slot < 0)
+@@ -1108,0 +1116,3 @@
 +#ifdef __linux__
 +   howff_control_state_loaded(load_data->path, true);
 +#endif
-@@ -1114,0 +1123,3 @@
+@@ -1114,0 +1125,3 @@
 +#ifdef __linux__
 +   howff_control_state_loaded(load_data->path, false);
 +#endif
-@@ -1595 +1606,5 @@
+@@ -1550,0 +1564,6 @@
++   return howff_load_slot(path, load_to_backup_buffer, autoload, config_get_ptr()->ints.state_slot);
++}
++
++bool howff_load_slot(const char *path,
++      bool load_to_backup_buffer, bool autoload, int slot)
++{
+@@ -1574 +1593 @@
+-   state->state_slot            = settings->ints.state_slot;
++   state->state_slot            = slot;
+@@ -1595 +1614,5 @@
 -   task_queue_push(task);
 +   if (!task_queue_push(task))
 +   {

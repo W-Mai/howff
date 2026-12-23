@@ -83,6 +83,10 @@ impl Live {
         }
     }
 
+    pub fn pause_photo(&mut self) -> Option<image::RgbaImage> {
+        self.game.as_mut()?.photo()
+    }
+
     pub fn supported(&self) -> bool {
         self.light.is_some()
     }

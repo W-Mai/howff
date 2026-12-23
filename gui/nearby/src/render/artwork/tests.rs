@@ -2,7 +2,7 @@ use super::*;
 use crate::model::{GameRow, LibraryKind, Page, View};
 use mirui::core::resource::{FormatMatch, LoadContext, LoadError, LoadInput, Loader};
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::ui::widgets::image::ImageSource;
+use mirui::ui::widgets::{Image, image::ImageSource};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::task::{Poll, Waker};
@@ -87,13 +87,15 @@ impl Control {
 type TestApp = App<FramebufSurface<fn(&[u8], mirui::types::PhysicalRect)>>;
 
 fn app() -> (TestApp, Control) {
-    let mut app = App::new(FramebufSurface::with_format(
+    let mut app = App::builder(FramebufSurface::with_format(
         640,
         480,
         ColorFormat::RGBA8888,
         (|_, _| {}) as fn(&[u8], mirui::types::PhysicalRect),
-    ));
-    app.with_default_widgets().with_default_systems();
+    ))
+    .with_config(crate::render::APP_CONFIG)
+    .build();
+    app.with_default_systems();
     crate::render::install(&mut app).unwrap();
     let control = Control::default();
     let images = ResourceManager::new(

@@ -400,6 +400,15 @@ impl Flow {
     }
     pub fn manual(&mut self) {
         self.single_player = false;
+        if self.page == Page::Choice
+            && self
+                .context
+                .as_ref()
+                .is_some_and(|c| c.room_checkpoint.is_some())
+        {
+            self.set_page(Page::Host);
+            self.begin(Operation::Create, json!({}));
+        }
         if self.page == Page::Unavailable {
             self.message = "这款游戏暂时无法联机，按 B 返回游戏列表。".into();
         }
@@ -1214,5 +1223,21 @@ impl Flow {
             token
         });
         json!({"disconnect_confirmation":self.disconnect_confirmation.map(usize::from),"launch_session":launch_session,"routine_stage":routine_stage,"room_game":string(listing,"game"),"artwork":string(listing,"artwork"),"player_names":players,"lobby":self.lobby,"current_game":self.context.is_some(),"entries":if self.page == Page::Candidates { self.state["candidates"].as_array().cloned().unwrap_or_default().into_iter().skip(self.candidate.saturating_sub(3)).take(4).collect::<Vec<_>>() } else { vec![] },"network_only":self.network_only,"local_address":self.state["local_address"].as_str().unwrap_or(""),"peers":self.state["peers"].as_array().cloned().unwrap_or_default(),"connected":truth(&self.state,"connected"),"page":self.page.name(),"title":title,"core":core,"selected":selected,"room_selected":room_selected,"rooms":rows,"room_name":if room.is_null() { String::new() } else { room_name(room) },"ready":truth(&self.state,"ready") && self.state["context_matches"] != false && self.pending_back.is_none() && matches!(self.phase.as_str(),"host_ready"|"waiting_start"|"starting"),"busy":self.operation.is_some(),"refreshing":self.scans() && self.scanning.unwrap_or(monotonic()<self.refreshing_until),"status":label(&self.message),"phase":self.phase,"back_label":back})
+    }
+}
+
+#[cfg(test)]
+mod restored_room_tests {
+    use super::*;
+    #[test]
+    fn room_checkpoint_starts_host_only_once() {
+        let mut ctx = crate::contracts::context();
+        ctx.room_checkpoint = Some(("a".repeat(64), "11-21 19:33".into()));
+        let mut flow = Flow::new(Some(ctx));
+        flow.manual();
+        assert_eq!(flow.page, Page::Host);
+        assert_eq!(flow.request.take().unwrap().operation, Operation::Create);
+        flow.manual();
+        assert!(flow.request.is_none());
     }
 }

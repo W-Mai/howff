@@ -138,7 +138,7 @@ impl Bundle {
         let manifest: Manifest = serde_json::from_slice(&data[12..12 + length])?;
         manifest.validate_profile()?;
         require(
-            manifest.gui_version == "0.56.0",
+            crate::compat::MIRUI_ABI.strip_prefix("mirui-") == Some(manifest.gui_version.as_str()),
             "Unsupported release profile",
         )?;
         let start = 12 + length;

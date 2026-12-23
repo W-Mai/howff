@@ -23,6 +23,7 @@ mod scene;
 #[path = "../examples/dual_demo/story.rs"]
 mod story;
 #[path = "../examples/dual_demo/capture.rs"]
+#[allow(dead_code)]
 mod vector_capture;
 
 use mirui::core::cache::MaxSize;
@@ -43,15 +44,15 @@ fn now_ns() -> u64 {
     TIME.with(Cell::get)
 }
 
-fn app(width: u16, height: u16) -> Result<SoftwareApp, String> {
+fn app(width: u16, height: u16, config: mirui::app::AppConfig) -> Result<SoftwareApp, String> {
     let surface = FramebufSurface::with_format(
         width,
         height,
         ColorFormat::RGBA8888,
         (|_, _| {}) as fn(&[u8], PhysicalRect),
     );
-    let mut app = App::new(surface);
-    app.with_default_widgets().with_default_systems();
+    let mut app = App::builder(surface).with_config(config).build();
+    app.with_default_systems();
     render::install(&mut app)?;
     app.add_resource(mirui::ecs::MonoClock::new(now_ns));
     Ok(app)
@@ -61,17 +62,15 @@ struct Handheld {
     app: SoftwareApp,
     scene: render::Scene,
     view: model::View,
-    palette: theme::Palette,
+    holding_x: bool,
+    changed_at: u64,
     press: u8,
 }
 
 impl Handheld {
-    fn new(view: model::View, vector: bool) -> Result<Self, String> {
+    fn new(view: model::View, palette: theme::Palette) -> Result<Self, String> {
         use howff_platform::device::{Battery, Status, Wireless};
-        let mut app = app(640, 480)?;
-        if vector {
-            app.with_offscreen_pool_budget(0);
-        }
+        let mut app = app(640, 480, render::APP_CONFIG)?;
         app.world
             .resource::<render::device_status::Runtime>()
             .unwrap()
@@ -87,29 +86,31 @@ impl Handheld {
                     external_power: None,
                 },
             );
+        app.set_theme(palette.theme())
+            .map_err(|e| format!("{e:?}"))?;
         let scene = render::draw(&mut app, &view)?;
         Ok(Self {
             app,
             scene,
             view,
-            palette: theme::Palette::Forest,
+            holding_x: false,
+            changed_at: 0,
             press: 0,
         })
     }
 
-    fn frame(
-        &mut self,
-        shot: &story::Screen,
-        now: u64,
-        vector: bool,
-    ) -> Result<Texture<'static>, String> {
-        if self.palette != shot.palette {
-            self.app
-                .set_theme(shot.palette.theme())
-                .map_err(|e| format!("{e:?}"))?;
-            self.palette = shot.palette;
+    fn frame(&mut self, shot: &story::Screen, now: u64) -> Result<Texture<'static>, String> {
+        if self.holding_x != shot.holding_x {
+            let launcher = render::launcher(&mut self.app);
+            if shot.holding_x {
+                launcher.press(now);
+            } else {
+                launcher.release(now);
+            }
+            self.holding_x = shot.holding_x;
         }
         if self.view != shot.view {
+            self.changed_at = now;
             render::update(&mut self.scene, &shot.view)?;
             self.view = shot.view.clone();
         }
@@ -118,9 +119,6 @@ impl Handheld {
             self.press = shot.press;
         }
         render::paint_at(&mut self.app, now)?;
-        if vector {
-            vector_capture::disable_raster_caches(&mut self.app);
-        }
         capture(&mut self.app)
     }
 }
@@ -139,7 +137,7 @@ fn write_png(path: &Path, texture: &Texture<'_>) -> Result<(), Box<dyn std::erro
     );
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
-    encoder.set_compression(png::Compression::Fast);
+    encoder.set_compression(png::Compression::Default);
     encoder
         .write_header()?
         .write_image_data(texture.read_pixels().map_err(|e| format!("{e:?}"))?.bytes())?;
@@ -166,10 +164,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(output)?;
     let first = story::at(0.0);
     let mut screens = [
-        Handheld::new(first.screens[0].view.clone(), vector)?,
-        Handheld::new(first.screens[1].view.clone(), vector)?,
+        Handheld::new(first.screens[0].view.clone(), theme::Palette::Forest)?,
+        Handheld::new(first.screens[1].view.clone(), theme::Palette::Night)?,
     ];
-    let mut stage = app(scene::WIDTH, scene::HEIGHT)?;
+    let mut stage = app(scene::WIDTH, scene::HEIGHT, render::APP_CONFIG)?;
     stage.add_resource(ResourceManager::new(
         MaxSize::Count(2),
         Texture::owned(1, 1, ColorFormat::RGBA8888).map_err(|e| format!("{e:?}"))?,
@@ -183,12 +181,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     stage.compose(root, scene::stage(state.clone()));
     let mut exporter = vector_capture::Export::default();
     let mut vector_frames = Vec::new();
+    let mut panels = [String::new(), String::new()];
     for index in 0..(start.saturating_add(limit)).min(story::FRAMES) {
         let now = u64::from(index) * 1000 / u64::from(story::FPS);
         TIME.with(|clock| clock.set(now * 1_000_000));
         let shot = story::at(now as f32 / 1000.0);
         for (side, screen) in screens.iter_mut().enumerate() {
-            let texture = screen.frame(&shot.screens[side], now, vector)?;
+            let texture = screen.frame(&shot.screens[side], now)?;
+            // Sample textured screens independently from the full-rate vector stage.
+            let elapsed = now - screen.changed_at;
+            let moving = screen.holding_x
+                || (screen.changed_at > 0 && matches!(elapsed, 80 | 200 | 400 | 640));
+            if vector
+                && index >= start
+                && (index == start
+                    || index == 20
+                    || moving && (!screen.holding_x || index.is_multiple_of(4)))
+            {
+                panels[side] = format!("panel-{side}-{index:04}.png");
+                write_png(&Path::new(output).join(&panels[side]), &texture)?;
+            }
             stage
                 .world
                 .resource::<ResourceManager<Texture<'static>>>()
@@ -202,8 +214,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             write_png(&Path::new(output).join(format!("{index:04}.png")), &texture)?;
             if vector {
                 vector_frames.push(serde_json::json!({
-                    "host": exporter.capture(&screens[0].app, false)?,
-                    "guest": exporter.capture(&screens[1].app, false)?,
+                    "host": panels[0],
+                    "guest": panels[1],
                     "stage": exporter.capture(&stage, true)?,
                 }));
             }

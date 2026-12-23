@@ -34,30 +34,25 @@ pub(super) fn title_gradients() -> TitleGradients {
 static FADE_RECT: Path = path!(M 0 0 H 1 V 1 H 0 Z);
 
 #[component]
-pub(super) struct FoldTitle(ThemedColor);
+pub(super) struct FoldTitle {
+    available: Fixed,
+    backdrop: ThemedColor,
+}
 
 #[view(component = FoldTitle, priority = 90)]
 pub(super) fn fold_title(
     fold: component!(),
-    node: entity!(),
-    labels: query!(Parent, Reading),
-    bounds: query!(ComputedRect),
     paint: paint!(),
     theme: res!(Theme),
     gradients: res!(TitleGradients),
 ) {
-    let Some((parent, reader)) = labels.get(node) else {
-        return;
-    };
-    let Some(slot) = bounds.get(parent.0) else {
-        return;
-    };
     let text = paint.rect();
-    if reader.enabled() || text.w <= slot.0.w || slot.0.w <= Fixed::ZERO {
+    let available = fold.available;
+    if text.w <= available || available <= Fixed::ZERO {
         return;
     }
-    let width = Fixed::from_int(FADE_WIDTH).min(slot.0.w);
-    let color = fold.0.resolve(&theme);
+    let width = Fixed::from_int(FADE_WIDTH).min(available);
+    let color = fold.backdrop.resolve(&theme);
     let gradient = gradients
         .borrow_mut()
         .entry([color.r, color.g, color.b])
@@ -80,7 +75,7 @@ pub(super) fn fold_title(
         path: &FADE_RECT,
         transform: paint
             .transform()
-            .compose(&Transform::translate(text.x + slot.0.w - width, text.y))
+            .compose(&Transform::translate(text.x + available - width, text.y))
             .compose(&Transform::scale(width, text.h)),
         paint: &gradient.0,
         opa: 255,
@@ -92,6 +87,7 @@ pub(super) fn fold_title(
 pub(super) struct Reading {
     library: Option<super::state::DisplayHandle>,
     enabled: mirui::ui::Prop<bool>,
+    backdrop: Option<ThemedColor>,
     last_index: Option<usize>,
     title: String,
     extent: i32,
@@ -100,10 +96,15 @@ pub(super) struct Reading {
 }
 
 impl Reading {
-    fn new(library: Option<super::state::DisplayHandle>, enabled: mirui::ui::Prop<bool>) -> Self {
+    fn new(
+        library: Option<super::state::DisplayHandle>,
+        enabled: mirui::ui::Prop<bool>,
+        backdrop: Option<ThemedColor>,
+    ) -> Self {
         Self {
             library,
             enabled,
+            backdrop,
             last_index: None,
             title: String::new(),
             extent: 0,
@@ -141,7 +142,7 @@ fn offset(overflow: i32, elapsed: u64) -> Option<i32> {
 
 #[system(order = Animation)]
 fn advance(
-    readers: query!(Entity, mut Reading, ComputedRect, Parent, Text),
+    readers: query!(Entity, mut Reading, ComputedRect, Parent, Text, optional FoldTitle),
     bounds: query!(ComputedRect),
     clock: res!(optional mirui::ecs::MonoClock),
     runtime: res!(super::state::DisplayRuntime),
@@ -149,15 +150,39 @@ fn advance(
 ) {
     let Some(clock) = clock else { return };
     let now = clock.now_ns() / 1_000_000;
-    for (entity, reader, ink, parent, text) in readers {
-        if !reader.enabled() {
-            if reader.pose.take().is_some() {
+    for (entity, mut reader, ink, parent, text, fold) in readers {
+        let enabled = reader.enabled();
+        let viewport = bounds.get(parent.0);
+        // Only local overflow changes the fade. Motion of a whole cartridge
+        // does not change its available label width.
+        if let Some(backdrop) = reader.backdrop {
+            let available = viewport.map_or(Fixed::ZERO, |v| v.0.w);
+            if !enabled && available > Fixed::ZERO && ink.0.w > available {
+                if fold.is_none_or(|old| old.available != available) {
+                    commands.insert(
+                        entity,
+                        FoldTitle {
+                            available,
+                            backdrop,
+                        },
+                    );
+                }
+            } else if fold.is_some() {
+                commands.remove::<FoldTitle>(entity);
+            }
+        }
+        // A fitted cartridge label already has its centered, untransformed pose.
+        let fitted = reader.backdrop.is_some() && viewport.is_some_and(|v| ink.0.w <= v.0.w);
+        if !enabled || fitted {
+            // A mutable borrow alone marks the reader as changed.
+            if reader.pose.is_some() {
+                reader.pose = None;
                 reader.title.clear();
                 commands.remove::<WidgetTransform>(entity);
             }
             continue;
         }
-        let Some(viewport) = bounds.get(parent.0) else {
+        let Some(viewport) = viewport else {
             continue;
         };
         if viewport.0.w <= Fixed::ZERO {
@@ -180,7 +205,11 @@ fn advance(
         }
         let elapsed = now.saturating_sub(reader.since);
         let scroll = if reader.library.is_some() {
-            offset(extent, elapsed)
+            if extent == 0 {
+                None
+            } else {
+                offset(extent, elapsed)
+            }
         } else if (!runtime.deck.enabled() || runtime.deck.layer() == super::deck::Layer::Shelf)
             && !runtime.state.launcher().blocked()
         {
@@ -225,7 +254,7 @@ pub(super) fn title_strip(state: model!(super::state::DisplayState), platforms: 
                 font: font(TITLE_SIZE),
                 font_size: TITLE_SIZE,
                 text_color: FOREGROUND,
-                paragraph: paragraph(Start, 1)
+                paragraph: paragraph(if platforms { mirui::ui::widgets::TextAlign::Center } else { Start }, 1)
             ) [
                 FONT_PAINT,
             ]
@@ -239,11 +268,11 @@ pub(super) fn title_strip(state: model!(super::state::DisplayState), platforms: 
                 height: Dimension::percent(100),
                 font: font(TITLE_SIZE),
                 font_size: TITLE_SIZE,
-                bg_color: BACKGROUND,
+                bg_color: if platforms { PANEL } else { BACKGROUND },
                 text_color: FOREGROUND,
                 paragraph: ParagraphStyle::label().with_align(Start)
             ) [
-                Reading::new(Some(state.clone()), true.into()),
+                Reading::new(Some(state.clone()), true.into(), None),
                 FONT_PAINT,
             ]
         }
@@ -259,18 +288,24 @@ pub(super) fn cartridge_title(
 ) -> Entity {
     ui! {
         Row (
-            grow: 1.0, min_width: 0, height: Dimension::percent(100),
-            justify: JustifyContent::Center, container: true, clip_children: true
+            grow: 1.0,
+            min_width: 0,
+            height: Dimension::percent(100),
+            justify: JustifyContent::Center,
+            container: true,
+            clip_children: true
         ) {
             Text (
                 text: ${ title.get() },
-                width: Dimension::Content, shrink: 0.0, height: Dimension::percent(100),
-                font: font(TITLE_SIZE), font_size: TITLE_SIZE,
+                width: Dimension::Content,
+                shrink: 0.0,
+                height: Dimension::percent(100),
+                font: font(TITLE_SIZE),
+                font_size: TITLE_SIZE,
                 text_color: ${ ink.get() },
                 paragraph: ParagraphStyle::label().with_align(Start)
             ) [
-                Reading::new(None, scroll),
-                FoldTitle(backdrop),
+                Reading::new(None, scroll, Some(backdrop)),
                 FONT_PAINT,
             ]
         }

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-23
+
+- Switch between a grid and a cartridge rack in Settings. Preserve the selected game and layout across visits.
+- Animate cartridge insertion and ejection with separate audio tracks. Show the latest available save preview on the selected cartridge.
+- Keep two timed checkpoints for supported solo games. Open a fresh manual slot by default and confirm before overwriting an existing save.
+- Browse save photos in the launcher and pause menu. Let a host create a room from a shared session save.
+- Reuse artwork during rack turns and keep the shelf visible while returning from the game library.
+
+- Update mirui and mirx to 0.63.0 for the launcher and in-game menu.
+- Keep the selection outline aligned during list updates and the cartridge inside the screen during flips.
+
 ## [0.19.0] - 2026-12-20
 
 - Open the in-game menu with FN+X to resume or exit. Single-player games also support saving and loading slots.

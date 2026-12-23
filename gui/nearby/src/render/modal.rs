@@ -491,9 +491,8 @@ mod tests {
     #[test]
     fn unavailable_capture_keeps_background_live_without_a_nested_frame() {
         let mut app = App::headless(640, 480);
-        app.with_default_widgets().with_default_systems();
+        app.with_default_systems();
         crate::render::install(&mut app).unwrap();
-        app.with_offscreen_pool_budget(0);
         let root = app.spawn_root().id();
         app.world.insert(root, BackgroundRoot);
         let calls = Rc::new(Cell::new(0));

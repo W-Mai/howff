@@ -77,7 +77,7 @@ impl Drop for Monitor {
     }
 }
 
-fn local_time() -> String {
+pub(crate) fn local_time() -> String {
     // SAFETY: time() accepts null and localtime_r writes into the supplied tm buffer.
     unsafe {
         let now = libc::time(std::ptr::null_mut());

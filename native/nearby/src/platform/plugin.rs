@@ -101,7 +101,7 @@ fn load_installed() -> Result<PlatformClient> {
         &[],
         &std::fs::read(manifest)?,
         &payload,
-        crate::plugin::requirements("aarch64-unknown-linux-musl", "mirui-0.56.0"),
+        crate::plugin::requirements("aarch64-unknown-linux-musl", crate::compat::MIRUI_ABI),
         TRUSTED_PLATFORM_PUBLIC_KEY,
         crate::system::random_id()?,
     )
@@ -120,7 +120,7 @@ fn load_installed() -> Result<PlatformClient> {
             target: "aarch64-unknown-linux-musl".into(),
             host_api: howff_platform::plugin::HOST_API,
             plugin_api: howff_platform::plugin::PLUGIN_API,
-            mirui_abi: "mirui-0.56.0".into(),
+            mirui_abi: crate::compat::MIRUI_ABI.into(),
             capabilities: snapshot.capabilities.clone(),
             payload_sha256: "0".repeat(64),
             signature: "host-fixture".into(),

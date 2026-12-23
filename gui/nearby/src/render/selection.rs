@@ -49,8 +49,9 @@ pub(super) struct SelectionFrame {
 }
 
 #[component]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Outline {
+    pub state: model!(DisplayState),
     #[depends_on(LayoutGeometry)]
     pub frame: Entity,
     // The sibling shares this coordinate space even when it is painted offscreen.
@@ -71,7 +72,7 @@ fn outline_panel(
             node,
             Outline {
                 panel: parent.0,
-                ..*outline
+                ..outline.clone()
             },
         );
     }
@@ -82,20 +83,16 @@ pub(super) fn outline(
     outline: component!(),
     paint: paint!(),
     geometry: res!(Outputs<LayoutGeometry>),
-    frames: query!(SelectionFrame),
+    state: model!(component.state, watch(focus_expansion, button_focus)),
     theme: res!(mirui::ui::theme::Theme),
 ) {
-    let Some(((bounds, panel), frame)) = geometry
-        .get(outline.frame)
-        .zip(geometry.get(outline.panel))
-        .zip(frames.get(outline.frame))
-    else {
+    let Some((bounds, panel)) = geometry.get(outline.frame).zip(geometry.get(outline.panel)) else {
         return;
     };
-    let Some(border) = outline_rect(bounds, panel, frame.state.motion().expansion()) else {
+    let Some(border) = outline_rect(bounds, panel, state.focus_expansion()) else {
         return;
     };
-    let stroke = if frame.state.button_focus() {
+    let stroke = if state.button_focus() {
         2.into()
     } else {
         outline.width
@@ -118,6 +115,106 @@ pub(super) fn outline(
         radius: Fixed::ZERO,
         opa: 255,
     });
+}
+
+// The card already follows its target outside the list. Give the paint its own
+// layout bounds so moving one outline cannot invalidate the entire shelf.
+#[component]
+pub(super) struct CartridgeOutline {
+    pub grid: model!(super::shelf::Shelf),
+    pub state: model!(DisplayState),
+    pub width: Fixed,
+}
+
+#[view(component = CartridgeOutline, invalidation = Visual)]
+pub(super) fn cartridge_outline(
+    outline: component!(),
+    paint: paint!(),
+    grid: model!(component.grid, watch(rack, turn)),
+    state: model!(component.state, watch(cartridge_glint)),
+    theme: res!(mirui::ui::theme::Theme),
+) {
+    let border = paint.rect();
+    let transform = paint.transform();
+    let width = outline.width;
+    let color = theme.resolve(super::style::ACCENT);
+    if border.w.min(border.h) > width * 8 {
+        let (x, y, w, h) = (border.x, border.y, border.w, border.h);
+        let cut = width * 3;
+        let mut fill = |area: Rect, color| {
+            paint.draw(&mirui::render::command::DrawCommand::Fill {
+                area,
+                color,
+                transform,
+                quad: Some(transform.apply_rect(area)),
+                radius: Fixed::ZERO,
+                opa: if grid.rack {
+                    255 - (super::rack::rise(grid.turn) * 207).to_int() as u8
+                } else {
+                    255
+                },
+            })
+        };
+        let mut strip = |area| fill(area, color);
+        if grid.rack {
+            let arm = (width * 6).min(w / 3).min(h / 3);
+            for left in [true, false] {
+                for top in [true, false] {
+                    strip(Rect::new(
+                        if left { x } else { x + w - arm },
+                        if top { y } else { y + h - width },
+                        arm,
+                        width,
+                    ));
+                    strip(Rect::new(
+                        if left { x } else { x + w - width },
+                        if top { y } else { y + h - arm },
+                        width,
+                        arm,
+                    ));
+                }
+            }
+            return;
+        }
+        strip(Rect::new(x, y, w - cut, width));
+        strip(Rect::new(x, y + width, width, h - cut - width));
+        strip(Rect::new(x + cut, y + h - width, w - cut, width));
+        strip(Rect::new(x + w - width, y + cut, width, h - cut - width));
+        for i in 0..3 {
+            let step = width * i;
+            strip(Rect::new(
+                x + w - cut - width + step,
+                y + step + width,
+                width * 2,
+                width,
+            ));
+            strip(Rect::new(
+                x + cut - width - step,
+                y + h - step - width * 2,
+                width * 2,
+                width,
+            ));
+        }
+        // Sweep the existing outline once after landing. Leave the shortcut and cuts clear.
+        if let Some(phase) = state.cartridge_glint() {
+            let inset = cut.max(20.into());
+            let span = h - inset * 2;
+            if span > Fixed::ZERO {
+                let length = span / 4;
+                let end = (span + length) * phase;
+                let start = (end - length).max(Fixed::ZERO);
+                let lit = end.min(span) - start;
+                if lit > Fixed::ZERO {
+                    let flash = super::style::CARTRIDGE_REFLECTION;
+                    fill(Rect::new(x, y + inset + start, width, lit), flash);
+                    fill(
+                        Rect::new(x + w - width, y + h - inset - start - lit, width, lit),
+                        flash,
+                    );
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn outline_rect(
@@ -210,7 +307,7 @@ pub(super) fn track(
         .copied()
         .unwrap_or_else(|| FollowBounds::new(target));
     next.target = target;
-    next.transition = (!direct).then(|| mirui::anim::SNAPPY.into());
+    next.transition = (!direct).then_some(mirui::anim::SNAPPY);
     Some(next)
 }
 

@@ -1,4 +1,5 @@
 mod resources;
+pub(super) use resources::{cache_texture, print_token};
 #[cfg(test)]
 mod tests;
 mod transition;
@@ -15,7 +16,6 @@ use mirui::core::resource::{ResourceHandle, ResourceManager};
 use mirui::prelude::*;
 use mirui::render::texture::{ColorFormat, Texture, TextureMeta};
 use mirui::surface::Surface;
-use mirui::ui::widgets::Image;
 
 use super::consoles::console;
 use super::{state::DisplayState, style::*};
@@ -112,6 +112,10 @@ impl CoverBounds {
 }
 
 impl CoverBoundsHandle {
+    pub(super) fn bound(&self) -> bool {
+        self.read(|bounds| bounds.resource.is_some())
+    }
+
     pub(super) fn share_artwork(&self, other: &Self) {
         let binding = other.binding();
         self.bind(binding.source, binding.resource, binding.signal);
@@ -358,14 +362,12 @@ impl ArtworkPlan {
     }
 }
 
-pub(super) fn install<B: Surface, F: RendererFactory<B>>(
-    app: &mut App<B, F>,
-) -> Result<(), String> {
-    app.with_widget(transition::departure::view());
+pub(super) fn install_images<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     app.add_plugin(
         ImageResourcesPlugin::empty()
             .with_values_budget(MaxSize::Bytes(TEXTURE_BUDGET))
             .with_loader(|images| {
+                super::vista::register(images);
                 images.set_fallback(
                     Texture::owned(1, 1, ColorFormat::RGBA8888).expect("artwork fallback"),
                 );
@@ -377,6 +379,13 @@ pub(super) fn install<B: Surface, F: RendererFactory<B>>(
                 images.add_probed_loader(resources::ArtworkDecoder::new());
             }),
     );
+}
+pub(super) fn install<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+) -> Result<(), String> {
+    app.with_widget(transition::departure::view());
+    app.with_widget(develop::view());
+    install_images(app);
     app.add_resource(ArtworkPlan {
         requests: Vec::new(),
         path: String::new(),
@@ -415,13 +424,19 @@ fn update(
             .iter()
             .map(|display| {
                 let favorites = display.library_kind() == crate::model::LibraryKind::Favorites;
+                let rack = display.shelf().rack().then(|| display.shelf().rack_index());
                 let rows = display
                     .entries()
                     .entries()
                     .map(|(_, row)| {
                         let path = row.artwork();
-                        if favorites && !path.is_empty() && !visible.contains(&path) {
-                            visible.push(path.clone());
+                        let near = rack.is_none_or(|index| row.index().abs_diff(index.cursor) <= 1);
+                        if favorites && near && !path.is_empty() && !visible.contains(&path) {
+                            if rack.is_some_and(|index| row.index() == index.cursor) {
+                                visible.insert(0, path.clone());
+                            } else {
+                                visible.push(path.clone());
+                            }
                         }
                         (row, path)
                     })
@@ -439,6 +454,19 @@ fn update(
             })
             .collect();
         let path = state.artwork();
+        // A cold return has a committed destination. Admit its cover before
+        // adjacent shelf tiles, without the moving cursor's debounce.
+        if state.launcher().transporting() {
+            let returning = if state.launcher().tab() == 0 {
+                retained.shelf.selected_artwork()
+            } else {
+                retained.catalog.artwork()
+            };
+            if !returning.is_empty() {
+                visible.retain(|other| other != &returning);
+                visible.insert(0, returning);
+            }
+        }
         let mut neighbors = state.artwork_neighbors();
         if retained.deck.enabled() {
             neighbors.insert(0, retained.shelf.artwork());
@@ -510,6 +538,7 @@ pub(super) enum CartridgePart {
 
 #[compose]
 pub(super) fn preview(state: model!(DisplayState), metrics: Metrics) -> Entity {
+    let card = res!(super::state::DisplayRuntime).with(|runtime| runtime.card_face.clone());
     ui! {
         Column (
             grow: 1.0,
@@ -524,6 +553,7 @@ pub(super) fn preview(state: model!(DisplayState), metrics: Metrics) -> Entity {
                 grow: 1.0,
                 min_width: 0,
                 min_height: 0,
+                visible: ${ card.flight().is_none_or(|flight| flight.shelf_index.is_some()) },
                 transform: ${ state.sleeve_pose().tilt() }
             ) [
                 CartridgePart::Shell,
@@ -535,7 +565,8 @@ pub(super) fn preview(state: model!(DisplayState), metrics: Metrics) -> Entity {
                     ${ state.sleeve_pose() },
                     ${ state.selected_platform() },
                     metrics,
-                    true
+                    true,
+                    Fixed::ZERO
                 )
             }
         }
@@ -549,10 +580,18 @@ pub(super) fn sleeve_face(
     platform: prop!(super::consoles::Platform),
     metrics: Metrics,
     measure_source: bool,
+    fit: prop!(Fixed),
 ) -> Entity {
+    use mirui::ui::theme::ThemedColor;
+    let frame = fit.clone();
+    let backing = pose.clone();
+    let cover = bounds.clone();
+    let insert = fit.clone();
+    let pins = fit.clone();
     let corner = metrics.gap * 3;
     let label = pose.clone();
     let folded = pose.clone();
+    let flat = fit.clone();
     let fold = pose.clone();
     let contacts = pose.clone();
     let absolute = bounds.clone();
@@ -563,7 +602,13 @@ pub(super) fn sleeve_face(
             min_width: 0,
             min_height: 0,
             padding: Padding::all(metrics.gap),
-            bg_color: ${ if pose.get().mounted() { SHELL } else { PANEL } }
+            bg_color: ${
+                if frame.get() > Fixed::ZERO {
+                    ThemedColor::from(Color::rgba(0, 0, 0, 0))
+                } else {
+                    ThemedColor::from(if pose.get().mounted() { SHELL } else { PANEL })
+                }
+            }
         ) [
             super::material::MeasureCard(measure_source),
         ] {
@@ -571,7 +616,14 @@ pub(super) fn sleeve_face(
                 grow: 1.0,
                 min_width: 0,
                 min_height: 0,
-                transform: ${ label.get().label(metrics) }
+                bg_color: ${
+                    if insert.get() > Fixed::ZERO && cover.token().is_none() {
+                        ThemedColor::from(if backing.get().mounted() { SHELL } else { PANEL })
+                    } else {
+                        ThemedColor::from(Color::rgba(0, 0, 0, 0))
+                    }
+                },
+                transform: ${ label.get().label_fit(metrics, fit.get()) }
             ) [
                 CartridgePart::Label,
             ] {
@@ -582,7 +634,7 @@ pub(super) fn sleeve_face(
                     left: ${ (absolute.size().width - Fixed::from_int(corner)).max(Fixed::ZERO) },
                     width: corner,
                     height: corner,
-                    visible: ${ folded.get().folded() },
+                    visible: ${ flat.get() == Fixed::ZERO && folded.get().folded() },
                     transform: ${ fold.get().fold() }
                 ) [
                     CartridgePart::Fold,
@@ -609,7 +661,7 @@ pub(super) fn sleeve_face(
                 position: Position::Absolute,
                 left: metrics.gap,
                 top: ${ height.size().height + Fixed::from_int(metrics.gap) },
-                visible: ${ contacts.get().mounted() },
+                visible: ${ pins.get() == Fixed::ZERO && contacts.get().mounted() },
                 width: 22,
                 height: 22,
                 viewbox: 22,
@@ -648,7 +700,9 @@ pub(super) fn cover(
     bounds: model!(CoverBounds),
     platform: prop!(super::consoles::Platform),
 ) -> Entity {
-    ui! { preview_cover (bounds, platform, false) }
+    ui! {
+        preview_cover (bounds, platform, false)
+    }
 }
 
 #[compose]
@@ -679,11 +733,59 @@ fn preview_cover(
             }
             if animate_changes {
                 View (
-                    position: Position::Absolute, top: 0, left: 0,
-                    width: Dimension::percent(100), height: Dimension::percent(100)
-                ) [transition::LeavingArtwork::new(departure), mirui::ui::IgnoreHitTest]
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::percent(100),
+                    height: Dimension::percent(100)
+                ) [
+                    transition::LeavingArtwork::new(departure),
+                    mirui::ui::IgnoreHitTest,
+                ]
             }
         } on SizeChanged { bounds.resize(event.new); }
+    }
+}
+
+// Share the shelf's asset binding. The strip must never resize the
+// full-size cartridge's CoverBounds or request a second decode.
+#[compose]
+pub(super) fn strip_cover(row: model!(super::rows::Row), width: i32, height: i32) -> Entity {
+    let bounds = row.cover_bounds();
+    let source = bounds.clone();
+    let horizontal = bounds.clone();
+    let vertical = bounds.clone();
+    let w = Fixed::from_int(width);
+    let h = Fixed::from_int(height);
+    ui! {
+        Column (
+            grow: 1.0,
+            min_height: 0,
+            min_width: 0,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            clip_children: true
+        ) {
+            if ${ bounds.token().is_some() } {
+                Image (
+                    src: ${ source.source() },
+                    width: ${ w.max(h * horizontal.aspect()) },
+                    height: ${ h.max(w / vertical.aspect()) },
+                    shrink: 0.0
+                )
+            } else {
+                View (
+                    grow: 1.0,
+                    min_height: 0,
+                    width: Dimension::percent(100),
+                    bg_color: CARTRIDGE_RECESS
+                ) {
+                    walk ${ std::iter::once(row.platform()) } with platform by platform {
+                        console (platform)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -712,5 +814,101 @@ fn bitmap(bounds: model!(CoverBounds)) -> Entity {
                     - vertical.size().height.max(vertical.size().width / vertical.aspect())) / 2
             }
         )
+    }
+}
+
+#[component]
+struct Print {
+    image: ResourceHandle<Texture<'static>>,
+    state: model!(crate::launcher::Launcher),
+    shell: Option<super::cartridge::Shell>,
+}
+
+#[compose]
+pub(super) fn photograph(
+    state: model!(crate::launcher::Launcher),
+    token: String,
+    shell: Option<super::cartridge::Shell>,
+) -> Entity {
+    let image = res!(ResourceManager<Texture<'static>>).with(|textures| textures.load(token));
+    ui! {
+        View (
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100)
+        ) [
+            Print { image, state, shell },
+            mirui::ui::IgnoreHitTest,
+        ]
+    }
+}
+
+#[view(component=Print,invalidation=Visual)]
+pub(super) fn develop(
+    photo: component!(),
+    state: model!(component.state, watch(shutter)),
+    paint: paint!(),
+) {
+    use mirui::render::command::{CompositeMode, DrawCommand};
+    let phase = if photo.shell.is_some() {
+        state.shutter
+    } else {
+        Fixed::ONE
+    };
+    if phase <= Fixed::ZERO {
+        return;
+    }
+    let image = photo.image.get();
+    if image.width() <= 1 || image.height() <= 1 {
+        return;
+    }
+    // Only a grid image still includes the molded rails and platform strip.
+    let rect = match photo.shell {
+        Some(super::cartridge::Shell::Grid) => super::library::artwork_window(paint.rect()),
+        Some(super::cartridge::Shell::Rack) | None => paint.rect(),
+    };
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
+    let aspect = Fixed::from_ratio(i32::from(image.width()), i32::from(image.height()));
+    let width = rect.w.max(rect.h * aspect);
+    let height = rect.h.max(rect.w / aspect);
+    let transform = paint.transform();
+    let area = Rect::new(
+        rect.x + (rect.w - width) / 2,
+        rect.y + (rect.h - height) / 2,
+        width,
+        height,
+    );
+    let image = DrawCommand::Blit {
+        pos: Point::new(area.x, area.y),
+        size: Point::new(width, height),
+        transform,
+        quad: Some(transform.apply_rect(area)),
+        texture: &image,
+        opa: 255,
+        radius: Fixed::ZERO,
+        composite: CompositeMode::SourceOver,
+    };
+    if phase == Fixed::ONE {
+        paint.draw_clipped(&image, transform.apply_rect_bbox(rect));
+        return;
+    }
+    // Use one texture and crop only the moving strips. At rest this is a single blit.
+    const SLATS: i32 = 10;
+    for index in 0..SLATS {
+        let open = (phase * 2 - Fixed::from_ratio(index, SLATS - 1)).clamp(Fixed::ZERO, Fixed::ONE);
+        let start = (rect.w * index / SLATS).round();
+        let end = (rect.w * (index + 1) / SLATS).round();
+        let width = ((end - start) * open).round();
+        if width > Fixed::ZERO {
+            let x = if index % 2 == 0 { start } else { end - width };
+            paint.draw_clipped(
+                &image,
+                transform.apply_rect_bbox(Rect::new(rect.x + x, rect.y, width, rect.h)),
+            );
+        }
     }
 }

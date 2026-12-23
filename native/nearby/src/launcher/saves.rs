@@ -1,6 +1,6 @@
 use crate::catalog::Entry;
 use crate::configuration::Snapshot;
-use crate::saves::resume::Status;
+use crate::saves::resume::SaveProfile;
 use crate::saves::{Identity, Store, launch};
 use crate::{Result, require};
 use howff_menu::details::Fact;
@@ -12,7 +12,18 @@ enum Work {
     Open(u64, Entry),
     Command(Request),
 }
-type Reply = (View, Option<String>);
+pub(super) enum Next {
+    Play(String),
+    Host(String),
+}
+impl Next {
+    fn discard(self) {
+        if let Self::Play(id) = self {
+            launch::discard(&id)
+        }
+    }
+}
+type Reply = (View, Option<Next>);
 type Channels = (SyncSender<Work>, Receiver<Reply>);
 
 fn session(document: &mut Document) {
@@ -34,13 +45,19 @@ fn session_document(document: &mut Document, state: Option<&crate::session::Stat
                 "即时存档",
                 state.root().join("game/states").to_string_lossy(),
             ),
-            Fact::new("自动保存", "关闭"),
+            Fact::new(
+                "联机存档",
+                if state.role == "host" {
+                    "房主管理"
+                } else {
+                    "由房主保存"
+                },
+            ),
         ]
     } else {
         vec![
             Fact::new("联机会话", "未在房间中"),
-            Fact::new("游戏进度", "随房间创建"),
-            Fact::new("即时存档", "由会话管理"),
+            Fact::new("联机存档", "暂无可继续的房间"),
         ]
     };
 }
@@ -53,19 +70,35 @@ fn open(entry: &Entry) -> Result<(crate::context::Context, Snapshot, Store)> {
         )?;
     }
     let (context, snapshot) = super::configuration::read_save_paths(entry)?;
+    use crate::saves::checkpoint::{History, Mode};
+    let mut histories = Vec::new();
+    if let Some(h) = History::for_game(
+        &context,
+        &crate::game::effective_settings(&context, false, snapshot.settings())?,
+        Mode::Solo,
+    ) {
+        histories.push(h);
+    }
+    if entry.netplay()
+        && let Some(h) = crate::saves::checkpoint::room_history(&context)
+    {
+        histories.push(h);
+    }
     let store = Store::new(
         Path::new(crate::saves::ROOT),
         Identity::from_context(&context),
         snapshot.saves.clone(),
         entry.name().into(),
-    )?;
+    )?
+    .with_context(&context)
+    .with_histories(histories);
     if crate::session::require_idle().is_ok() {
         crate::session::try_while_idle(|| store.recover())?;
     }
-    if Status::cached(entry.path())
-        .and_then(Status::resolved_context)
+    if SaveProfile::cached(entry.path())
+        .and_then(SaveProfile::resolved_context)
         .is_none()
-        && let Ok(status) = Status::resolve(&context, &snapshot)
+        && let Ok(status) = SaveProfile::resolve(&context, &snapshot)
     {
         let _ = status.persist();
     }
@@ -113,7 +146,9 @@ fn worker(incoming: Receiver<Work>, outgoing: SyncSender<Reply>) {
                                         &context.frontend,
                                         &context.argv,
                                         false,
-                                    )? == *context,
+                                    )?
+                                    .with_title(&context.title, "")
+                                        == *context,
                                     "游戏或核心已变化",
                                 )?;
                                 snapshot.graph.unchanged()?;
@@ -121,7 +156,13 @@ fn worker(incoming: Receiver<Work>, outgoing: SyncSender<Reply>) {
                             })?;
                             view.copied_to = applied.copied_to;
                             if let Some(intent) = applied.launch {
-                                launch = Some(launch::issue(context, store.paths(), intent)?);
+                                launch = Some(Next::Play(launch::issue(
+                                    context,
+                                    store.paths(),
+                                    intent,
+                                )?));
+                            } else if let Some(key) = applied.room {
+                                launch = Some(Next::Host(key));
                             }
                             view.notice = match operation {
                                 howff_menu::saves::Operation::Backup => "备份已完成",
@@ -136,11 +177,11 @@ fn worker(incoming: Receiver<Work>, outgoing: SyncSender<Reply>) {
                             view.return_tab = tab;
                             crate::session::try_while_idle(|| {
                                 snapshot.graph.unchanged()?;
-                                launch = Some(launch::issue(
+                                launch = Some(Next::Play(launch::issue(
                                     context,
                                     store.paths(),
                                     launch::Intent::Configured,
-                                )?);
+                                )?));
                                 Ok(())
                             })?;
                         }
@@ -164,11 +205,11 @@ fn worker(incoming: Receiver<Work>, outgoing: SyncSender<Reply>) {
         if !view.error.is_empty()
             && let Some(id) = launch.take()
         {
-            launch::discard(&id);
+            id.discard();
         }
         if let Err(error) = outgoing.send((view.clone(), launch)) {
             if let Some(id) = error.0.1 {
-                launch::discard(&id);
+                id.discard();
             }
             break;
         }
@@ -180,7 +221,7 @@ pub(super) struct Service {
     pub view: View,
     channels: Option<Channels>,
     pending: Option<Work>,
-    pub launch: Option<String>,
+    launch: Option<Next>,
     pub close_after: bool,
 }
 impl Service {
@@ -222,7 +263,7 @@ impl Service {
         if matches!(request, Request::Close { .. }) {
             self.close_after = true;
             if let Some(id) = self.launch.take() {
-                launch::discard(&id);
+                id.discard();
             }
             self.view.notice = "完成当前操作后返回".into();
             return;
@@ -247,13 +288,13 @@ impl Service {
                         self.view = view;
                         if self.close_after {
                             if let Some(id) = launch {
-                                launch::discard(&id);
+                                id.discard();
                             }
                         } else {
                             self.launch = launch;
                         }
                     } else if let Some(id) = launch {
-                        launch::discard(&id);
+                        id.discard();
                     }
                 }
                 Err(TryRecvError::Empty) => break,
@@ -276,7 +317,7 @@ impl Service {
             }
         }
     }
-    pub fn take_launch(&mut self) -> Option<String> {
+    pub fn take_launch(&mut self) -> Option<Next> {
         self.launch.take()
     }
     pub fn returned(&mut self, error: Option<String>) {

@@ -17,6 +17,8 @@ pub const INSTALL: &str = arkos::PATHS.program;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Context {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) room_checkpoint: Option<(String, String)>,
     pub frontend: String,
     pub frontend_path: PathBuf,
     pub frontend_sha256: String,
@@ -466,6 +468,7 @@ fn parse_with_frontend(
     identity.validate()?;
     require(configuration.is_dir(), "Missing installed configuration")?;
     Ok(Context {
+        room_checkpoint: None,
         frontend,
         frontend_sha256,
         overlay_frontend: companion.is_some(),
@@ -560,9 +563,10 @@ impl Context {
         ])
     }
     pub fn revalidate(&self) -> Result<()> {
-        let current =
+        let mut current =
             parse_with_frontend(&self.frontend, &self.argv, false, self.overlay_frontend)?
                 .with_title(&self.title, "");
+        current.room_checkpoint.clone_from(&self.room_checkpoint);
         require(
             current == *self && self.supported,
             "Prepared local identities changed or are unsupported",

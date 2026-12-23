@@ -13,8 +13,8 @@ sound = ["mirui/sdl-audio"]
 howff-platform = { path = "../../native/nearby-platform" }
 howff-menu = { path = "../../native/nearby-menu" }
 inputx-pinyin = { version = "=1.4.0", default-features = false }
-mirui = { version = "=0.56.0", default-features = false, features = ["std", "quad-aa", "audio"] }
-mirx = "=0.56.0"
+mirui = { version = "=0.63.0", default-features = false, features = ["std", "quad-aa", "audio"] }
+mirx = "=0.63.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 png = "0.17"

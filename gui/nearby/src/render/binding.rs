@@ -23,14 +23,16 @@ impl Pose {
     fn lift(self) -> Fixed {
         self.seal * (Fixed::ONE - self.seal) * 4
     }
-    pub(super) fn label(self, metrics: Metrics) -> Transform {
-        let lift = self.lift();
+    pub(super) fn label_fit(self, metrics: Metrics, fit: Fixed) -> Transform {
+        let exposed = Fixed::ONE - fit;
+        let lift = self.lift() * exposed;
+        let settle = Fixed::ONE - Fixed::sin_deg(fit * 180) / 12;
         Transform {
             ty: -lift * Fixed::from_int(metrics.gap + 2),
             tx: lift * Fixed::from_int(metrics.gap),
             ..Transform::rotate_deg(lift * -3).compose(&Transform::scale(
-                Fixed::ONE - self.seal * Fixed::from_ratio(8, 100),
-                Fixed::ONE - self.seal * Fixed::from_ratio(10, 100),
+                settle - self.seal * exposed * Fixed::from_ratio(8, 100),
+                settle - self.seal * exposed * Fixed::from_ratio(10, 100),
             ))
         }
     }

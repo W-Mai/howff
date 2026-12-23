@@ -67,6 +67,9 @@ pub(super) fn follow(
     let hide_cursor = on_cartridge
         && (popup.progress() < Fixed::from_ratio(3, 4) || popup.detached_at().is_some());
     if hide_cursor
+        || (layer == Layer::Shelf
+            && state.shelf().rack()
+            && runtime.state.launcher().transporting())
         || confirmation_kind == Some(crate::launcher::confirmation::Kind::System)
         || session_owns_actor(state.page_key().page)
     {
@@ -182,7 +185,11 @@ pub(super) fn follow(
     } else {
         (state.selected(), ActionLayout::Grid)
     };
-    let target = if layer == Layer::Actions
+    let target = if layer == Layer::Shelf && state.shelf().rack() {
+        actions.into_iter().find_map(|(entity, marker, _, _)| {
+            (marker.1 == ActionLayout::Rack && inside(entity)).then_some(entity)
+        })
+    } else if layer == Layer::Actions
         && (runtime.state.launcher().detail_expanded()
             || (runtime.state.launcher().management().active()
                 && runtime.state.launcher().management().reading()))
@@ -221,7 +228,7 @@ pub(super) fn follow(
     for (entity, _, hidden, bounds) in frames {
         if let Some(target) = target {
             let direct = (on_cartridge && (hidden.is_some() || popup.progress() < Fixed::ONE))
-                || state.shelf().sliding()
+                || (state.shelf().sliding() && !state.shelf().rack())
                 || matches!(
                     action_layout,
                     ActionLayout::WifiProgress
@@ -274,13 +281,16 @@ pub(super) fn actor(
 
 #[compose]
 fn actor_body(state: model!(DisplayState), deck: model!(super::deck::Deck)) -> Entity {
+    let device = res!(super::device_status::Runtime).with(|runtime| runtime.0.clone());
     ui! {
         View (
             position: Position::Absolute,
             visible: ${ deck.layer() != Layer::Actions || state.launcher().confirmation().kind().is_none() },
             left: ${
                 Dimension::Percent(
-                    if carrying_chip(&state, &deck) {
+                    if on_album_card(&state, &deck) {
+                        Fixed::from_int(91)
+                    } else if carrying_chip(&state, &deck) {
                         Fixed::from_int(100)
                     } else if deck.layer() == Layer::Actions
                         && (state.launcher().wifi_page().pending()
@@ -297,63 +307,80 @@ fn actor_body(state: model!(DisplayState), deck: model!(super::deck::Deck)) -> E
                 )
             },
             top: ${
-                Dimension::percent(
-                    if carrying_chip(&state, &deck) {
-                        100
-                    } else if deck.layer() == Layer::Actions
-                        && (state.launcher().wifi_page().pending()
-                            || state.launcher().saves().active() && state.launcher().saves().busy())
-                    {
-                        0
-                    } else if deck.actor_stage() || compact_actor(&state, &deck) {
-                        100
-                    } else {
-                        85
-                    },
-                )
+                if on_album_card(&state, &deck) {
+                    // Seat the half-size actor across the top of the mat. Its
+                    // registration point is fixed even when the print resizes.
+                    Dimension::Px(Fixed::from_int(46))
+                } else if deck.layer() == Layer::Actions
+                    && (state.launcher().wifi_page().pending()
+                        || state.launcher().saves().active() && state.launcher().saves().busy())
+                    && !carrying_chip(&state, &deck)
+                {
+                    Dimension::percent(0)
+                } else if carrying_chip(&state, &deck) || deck.actor_stage()
+                    || compact_actor(&state, &deck)
+                {
+                    Dimension::percent(100)
+                } else {
+                    Dimension::percent(85)
+                }
             },
             width: 32,
             height: 48,
             transform: ${
-                mirui::types::Transform::translate(
-                        Fixed::from_int(
-                            if carrying_chip(&state, &deck) {
-                                -8
-                            } else if deck.layer() == Layer::Actions
-                                && (state.launcher().wifi_page().pending()
-                                    || state.launcher().saves().active()
-                                        && state.launcher().saves().busy())
-                            {
-                                -16
-                            } else if shelf_actor(&state, &deck) && !deck.actor_stage() {
-                                -30
-                            } else if compact_actor(&state, &deck) {
-                                -24
-                            } else {
-                                -16
-                            },
-                        ),
-                        Fixed::from_int(
-                            if carrying_chip(&state, &deck) {
-                                -20
-                            } else if shelf_actor(&state, &deck) && !deck.actor_stage() {
-                                -42 - super::shelf::LABEL_HEIGHT
-                            } else if compact_actor(&state, &deck) {
-                                -36
-                            } else {
-                                -48
-                            },
-                        ),
-                    )
-                    .compose(
-                        &mirui::types::Transform::scale(
-                            if compact_actor(&state, &deck) { Fixed::HALF } else { Fixed::ONE },
-                            if compact_actor(&state, &deck) { Fixed::HALF } else { Fixed::ONE },
-                        ),
-                    )
+                {
+                    let platform = deck.layer() == Layer::Catalog && state.platforms();
+                    let scale = if platform {
+                        Fixed::from_ratio(3, 4)
+                    } else if compact_actor(&state, &deck) {
+                        Fixed::HALF
+                    } else {
+                        Fixed::ONE
+                    };
+                    mirui::types::Transform::translate(
+                            Fixed::from_int(
+                                if carrying_chip(&state, &deck) {
+                                    -8
+                                } else if deck.layer() == Layer::Actions
+                                    && (state.launcher().wifi_page().pending()
+                                        || state.launcher().saves().active()
+                                            && state.launcher().saves().busy())
+                                {
+                                    -16
+                                } else if shelf_actor(&state, &deck) && !deck.actor_stage() {
+                                    if state.shelf().rack() { -21 } else { -30 }
+                                } else if platform {
+                                    -32
+                                } else if compact_actor(&state, &deck) {
+                                    -24
+                                } else {
+                                    -16
+                                },
+                            ),
+                            Fixed::from_int(
+                                if carrying_chip(&state, &deck) {
+                                    -20
+                                } else if shelf_actor(&state, &deck) && !deck.actor_stage() {
+                                    if state.shelf().rack() {
+                                        -39 - (super::rack::rise(state.shelf().turn()) * 12).to_int()
+                                    } else {
+                                        -42 - super::shelf::LABEL_HEIGHT
+                                    }
+                                } else if platform {
+                                    -43
+                                } else if compact_actor(&state, &deck) {
+                                    -36
+                                } else {
+                                    -48
+                                },
+                            ),
+                        )
+                        .compose(&mirui::types::Transform::scale(scale, scale))
+                }
             }
         ) [
             ActorSprite {
+                status: device.clone(),
                 state: state.clone(),
                 actions: state.launcher(),
             },
@@ -375,6 +402,20 @@ fn keyboard_actor(state: &super::state::DisplayHandle) -> bool {
     state.page_key().page == crate::model::Page::Games && state.keyboard()
 }
 
+fn on_album_card(state: &super::state::DisplayHandle, deck: &super::deck::DeckHandle) -> bool {
+    if deck.layer() != Layer::Actions {
+        return false;
+    }
+    let album = state.launcher().saves();
+    album.active()
+        && !album.modal()
+        && !album.busy()
+        && (album.session_info() || album.list_count() > 0)
+}
+
 fn compact_actor(state: &super::state::DisplayHandle, deck: &super::deck::DeckHandle) -> bool {
-    deck.layer() == Layer::Actions || shelf_actor(state, deck) || keyboard_actor(state)
+    deck.layer() == Layer::Actions
+        || shelf_actor(state, deck)
+        || keyboard_actor(state)
+        || (deck.layer() == Layer::Catalog && state.platforms())
 }

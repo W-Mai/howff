@@ -1,7 +1,7 @@
 use super::{StaticCache, pixel::Scenery, style::*};
 use mirui::prelude::*;
 use mirui::ui::OffscreenRender;
-use mirui::ui::widgets::{Text, TextAlign::Start};
+use mirui::ui::widgets::TextAlign::Start;
 
 #[compose]
 pub(crate) fn logo(size: i32) -> Entity {

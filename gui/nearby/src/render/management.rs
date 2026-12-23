@@ -10,8 +10,8 @@ use crate::launcher::management::{Manager, ManagerHandle, Page};
 use crate::launcher::text_entry::{Mode, TextEntry};
 use mirui::prelude::*;
 use mirui::ui::widgets::TextAlign::{Center, Start};
-use mirui::ui::widgets::page_view::{CreatePage, PageView};
-use mirui::ui::widgets::{Image, Text, TextEditing};
+use mirui::ui::widgets::TextEditing;
+use mirui::ui::widgets::page_view::CreatePage;
 
 #[compose]
 pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
@@ -273,7 +273,11 @@ fn row(state: model!(Manager), index: usize, metrics: Metrics) -> Entity {
                     )
                 }
             }
-            focus_shadow (${ state.selected() == index && state.row(index).is_some_and(|r| r.enabled) }, RowCue, metrics)
+            focus_shadow (
+                ${ state.selected() == index && state.row(index).is_some_and(|r| r.enabled) },
+                RowCue,
+                metrics
+            )
         }
     }
 }
