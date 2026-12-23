@@ -7,6 +7,7 @@ use super::{
     selection::FocusTarget,
     state::DisplayState,
     style::*,
+    vista::{Panorama, lakeside},
     widgets::{label, paragraph},
 };
 use crate::model::Page;
@@ -61,29 +62,40 @@ pub(super) fn choice(view: PageKey, state: model!(DisplayState), metrics: Metric
                                 grow: 1.0,
                                 min_height: metrics.choice_art_height(),
                                 clip_children: true
-                            ) [
-                                Scenery::Landscape,
-                                pixel::ChoiceSprite {
-                                    state: state.clone(),
-                                    index: card.0,
-                                    mode: view.page == Page::Mode,
-                                },
-                            ] {
-                                Text (
-                                    if card.0 == 0 { "+" } else { "2" },
-                                    position: Position::Absolute,
-                                    left: 6,
-                                    top: 6,
-                                    width: 24,
-                                    height: 20,
-                                    font: font(metrics.small),
-                                    font_size: metrics.small,
-                                    bg_color: BACKGROUND,
-                                    text_color: SECONDARY,
-                                    paragraph: paragraph(Center, 1)
-                                ) [
-                                    FONT_PAINT,
+                            ) {
+                                lakeside (Panorama::card(card.0))
+                                View (grow: 1.0, min_height: 0, width: Dimension::percent(100)) [
+                                    Scenery::Pier,
+                                    pixel::ChoiceSprite {
+                                        state: state.clone(),
+                                        index: card.0,
+                                        mode: view.page == Page::Mode,
+                                    },
                                 ]
+                                Row (
+                                    position: Position::Absolute,
+                                    left: 0,
+                                    top: 6,
+                                    width: Dimension::percent(100),
+                                    height: 20,
+                                    padding: Padding::horizontal(6)
+                                ) {
+                                    if card.0 != 0 {
+                                        View (grow: 1.0)
+                                    }
+                                    Text (
+                                        if card.0 == 0 { "+" } else { "2" },
+                                        width: 24,
+                                        height: 20,
+                                        font: font(metrics.small),
+                                        font_size: metrics.small,
+                                        bg_color: BACKGROUND,
+                                        text_color: SECONDARY,
+                                        paragraph: paragraph(Center, 1)
+                                    ) [
+                                        FONT_PAINT,
+                                    ]
+                                }
                             }
                             label (card.1, TITLE_SIZE, FOREGROUND, Center)
                             if !metrics.tiny {

@@ -20,7 +20,6 @@ use super::{
     composition::{focus_frame, room_pages},
     deck::{Deck, FULL, STRIP_START, shelf_share, transform},
     library::library,
-    pixel::{Scenery::Margins, backdrop},
     state::{DisplayState, PageKey},
 };
 use super::{
@@ -828,9 +827,6 @@ fn overlay_contents(
                                 rivet ()
                                 rivet ()
                             }
-                        }
-                        if ${ state.overlay_kind() != "game" && !state.saves().active() } {
-                            backdrop (Margins)
                         }
                         Row (
                             min_width: 0,

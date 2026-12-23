@@ -10,7 +10,6 @@ use super::{
     },
     consoles::console,
     lists::games,
-    pixel::Scenery,
     rows::Row,
     selection::FocusTarget,
     state::DisplayState,
@@ -80,9 +79,7 @@ fn shelf(
             clip_children: true,
             padding: Padding::all(super::shelf::INSET),
             row_gap: 4
-        ) [
-            Scenery::Ridge,
-        ] {
+        ) {
             if ${ state.populated_rows() == 0 } {
                 console (super::consoles::Platform::Favorites)
             } else {

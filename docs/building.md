@@ -88,13 +88,15 @@ python3 gui/nearby/examples/dual_demo/export.py --output /tmp/nearby-dual-demo.m
 
 `--crf` 控制视频压缩强度，默认 22；较小的数值保留更多细节。MP4 使用 YUV 4:2:0 和 faststart，便于浏览器及移动端播放。
 
-导出自包含的动画 SVG：
+导出自包含的动画 SVG 需要支持 WebP 的 Pillow。
 
 ```sh
-python3 gui/nearby/examples/dual_demo/svg.py --output /tmp/nearby-dual-demo.svg
+uv run --with pillow python3 gui/nearby/examples/dual_demo/svg.py --output /tmp/nearby-dual-demo.svg
 ```
 
-导出器用 Mirui 渲染两台掌机的收藏首页、联机面板和连接过程。SVG 内嵌屏幕的 PNG 关键帧，机身、按键和标题使用 SceneRenderer 输出的矢量图形。运镜按每秒 25 帧采样，屏幕在操作和状态变化时更新。中间文件默认写入 `/tmp/howff-svg`，指定 `--frames` 可修改目录。`--reuse-scenes` 复用该目录中的 `scenes.json` 和屏幕 PNG。
+Mirui 以每秒 30 帧同步采集两台掌机的屏幕和运镜。机身、按键和标题使用 SceneRenderer 输出的矢量图形。屏幕只记录画面有变化的帧，将连续变化的区域拼成内嵌的无损 WebP 图集，按原时间播放。局部动画将图集内与底图相同的像素设为透明，保留静止山景的清晰度。大范围运动时降低图集分辨率，停稳后显示原分辨率画面。
+
+中间文件默认写入 `/tmp/howff-svg`，可用 `--frames` 指定目录。`--reuse-scenes` 复用该目录中的 `scenes.json` 和屏幕 PNG。
 
 ## 核心查询器
 

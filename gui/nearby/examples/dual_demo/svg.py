@@ -6,7 +6,9 @@ import base64
 from collections import Counter
 from difflib import SequenceMatcher
 from html import escape
+import io
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -90,6 +92,7 @@ class Svg:
         self.combinations = {}
         self.defs = []
         self.clip_keys = {}
+        self.images = {}
         self.stats = Counter()
 
     def css(self, body):
@@ -105,14 +108,20 @@ class Svg:
             self.combinations[key] = f"b{len(self.combinations)}"
         return self.combinations[key]
 
-    def gate(self, active):
+    def gate(self, active, *, timed_children=False):
+        # display:none restarts nested sprite animations when a sheet appears.
+        visible, hidden = (
+            ("visibility:visible", "visibility:hidden")
+            if timed_children
+            else ("display:inline", "display:none")
+        )
         changes = [0] + [i for i in range(1, self.count) if active[i] != active[i - 1]]
         return self.css(
             "".join(
-                f"{num(i * 100 / self.count)}%{{display:{'inline' if active[i] else 'none'};opacity:1;animation-timing-function:steps(1,end)}}"
+                f"{num(i * 100 / self.count)}%{{{visible if active[i] else hidden};opacity:1;animation-timing-function:steps(1,end)}}"
                 for i in changes
             )
-            + f"100%{{display:{'inline' if active[-1] else 'none'};opacity:1}}"
+            + f"100%{{{visible if active[-1] else hidden};opacity:1}}"
         )
 
     def track(self, name, values, start):
@@ -262,6 +271,40 @@ class Svg:
         flush()
         return "".join(output)
 
+    def centered_spin(self, common, children):
+        """Share a rotation track only if it preserves every sampled corner."""
+        if len(children) != 1 or "transform" not in common[0]:
+            return None
+        rect = children[0][0]
+        if rect["tag"] != "rect" or "clip" in common[0]:
+            return None
+        cx = rect["x"] + rect["width"] / 2
+        cy = rect["y"] + rect["height"] / 2
+        radius = math.hypot(rect["width"], rect["height"]) / 2
+        angles = []
+        angle = 0.0
+        for node in common:
+            a, b, c, d, x, y = node["transform"]
+            if a != d or b != -c:
+                return None
+            drift = math.hypot(a * cx + c * cy + x - cx, b * cx + d * cy + y - cy)
+            if drift + radius * abs(math.hypot(a, b) - 1) > 0.05:
+                return None
+            angle += math.remainder(math.atan2(b, a) - angle, math.tau)
+            angles.append([angle])
+        if not radius or angles[0][0] or abs(angle) < math.tau:
+            return None
+        keys = simplify(angles, [0.05 / radius])
+        track = self.css(
+            "".join(
+                f"{num(i * 100 / self.count)}%{{transform:rotate({num(angles[i][0])}rad)}}"
+                for i in keys
+            )
+            + f"100%{{transform:rotate({num(angle)}rad)}}"
+        )
+        self.stats["centered_spins"] += 1
+        return f'<g style="transform-origin:{num(cx)}px {num(cy)}px" class="{track}">'
+
     def layer(self, name):
         frames = [f[name] for f in self.capture["frames"]]
 
@@ -337,8 +380,15 @@ class Svg:
         output = []
         visibility_groups = []
         for active, common, children in groups:
+            spin = self.centered_spin(common, children)
+            if spin:
+                common = [
+                    {k: v for k, v in n.items() if k != "transform"} for n in common
+                ]
             wrapper = self.node([dict(n, tag="g") for n in common], 0)
             body = self.children(children)
+            if spin:
+                body = f"{spin}{body}</g>"
             # The wrapper's inner group owns the shared paint and animation.
             closing = wrapper.index("</g>")
             body = wrapper[:closing] + body + wrapper[closing:]
@@ -365,8 +415,6 @@ class Svg:
             kind = item["kind"]
             if kind == "path":
                 body = f"<path {attributes({k: v for k, v in item.items() if k != 'kind'})}/>"
-            elif kind == "panel":
-                body = f'<image width="640" height="480" href="data:image/png;base64,{item["png"]}"/>'
             elif kind == "glyph":
                 body = "".join(f"<path {attributes(p)}/>" for p in item["paths"])
             elif kind == "text":
@@ -378,9 +426,150 @@ class Svg:
                 raise ValueError(f"Unknown definition: {kind}")
             self.defs.append(f'<g id="d{index}">{body}</g>')
 
-    def build(self):
+    def panel(self, name, directory):
+        """Hold one background per shot and move only the changing rectangle."""
+        from PIL import Image, ImageChops
+
+        frames = self.capture["frames"]
+        poster = min(round(self.capture["fps"] * 0.8), len(frames) - 1)
+
+        def changes():
+            # Use the settled home screen during the opening shot.
+            previous = None
+            at, change = 0, None
+            for index in range(poster, len(frames)):
+                path = directory / Path(frames[index][name]).name
+                with Image.open(path) as source:
+                    current = source.convert("RGB")
+                if previous is not None:
+                    delta = ImageChops.difference(current, previous).getbbox()
+                    if delta is None:
+                        continue
+                    yield at, previous, change, index - at
+                    at, change = index, delta
+                previous = current
+            yield at, previous, change, len(frames) - at
+
+        def area(rect):
+            return 0 if rect is None else (rect[2] - rect[0]) * (rect[3] - rect[1])
+
+        def raster(image):
+            data = io.BytesIO()
+            image.save(data, "WEBP", lossless=True, method=5)
+            payload = data.getvalue()
+            if payload not in self.images:
+                key = f"r{len(self.images)}"
+                self.images[payload] = key
+                self.stats["panel_pixels"] += image.width * image.height
+                encoded = base64.b64encode(payload).decode("ascii")
+                self.defs.append(
+                    f'<image id="{key}" width="{image.width}" height="{image.height}" href="data:image/webp;base64,{encoded}"/>'
+                )
+            return f'<use href="#{self.images[payload]}"/>'
+
+        def sheet(run, end, box):
+            first, base = run[0]
+            body = ""
+            if box is None:
+                body = raster(base)
+            else:
+                x, y, right, bottom = box
+                w, h = right - x, bottom - y
+                if w * h > base.width * base.height * 0.68:
+                    x, y = 0, 0
+                    w, h = base.size
+                    box = (0, 0, w, h)
+                else:
+                    body = raster(base)
+                # Keep stills and small details native. Large moving regions
+                # occupy roughly 270 by 203 CSS pixels at README size.
+                scale = 2 if w * h > 320 * 180 else 1
+                if scale > 1:
+                    # Align every tile to whole resampled pixels.
+                    x, y = x & ~1, y & ~1
+                    w, h = ((box[2] + 1) & ~1) - x, ((box[3] + 1) & ~1) - y
+                    box = x, y, x + w, y + h
+                columns = math.ceil(math.sqrt(len(run)))
+                tile_size = w // scale, h // scale
+                rows = math.ceil(len(run) / columns)
+                atlas = Image.new(
+                    "RGBA" if body else "RGB",
+                    (columns * tile_size[0], rows * tile_size[1]),
+                )
+
+                def tile(sample):
+                    crop = sample.crop(box)
+                    if scale == 1:
+                        return crop
+                    return crop.resize(tile_size, Image.Resampling.BOX)
+
+                # Preserve the full-resolution backdrop under sparse motion.
+                # Compare against the fixed base, never the previous tile:
+                # any frame must be valid after a skipped browser repaint.
+                reference = tile(base) if body else None
+                stops = []
+                for k, (at, sample) in enumerate(run):
+                    left, top = (k % columns) * w, (k // columns) * h
+                    patch = tile(sample)
+                    if reference is not None:
+                        r, g, b = ImageChops.difference(reference, patch).split()
+                        delta = ImageChops.lighter(ImageChops.lighter(r, g), b)
+                        patch.putalpha(delta.point(lambda value: 255 if value else 0))
+                    atlas.paste(patch, (left // scale, top // scale))
+                    pct = num(at * 100 / self.count)
+                    stops.append(
+                        f"{pct}%{{transform:translate({-left}px,{-top}px);animation-timing-function:step-end}}"
+                    )
+                cls = self.css("".join(stops))
+                body += (
+                    f'<svg x="{x}" y="{y}" width="{w}" height="{h}" overflow="hidden">'
+                    f'<g class="{cls}"><g transform="scale({scale})">{raster(atlas)}</g></g></svg>'
+                )
+            gate = self.gate(
+                [first <= i < end for i in range(self.count)], timed_children=True
+            )
+            return f'<g display="inline" opacity="{int(first == 0)}" class="{gate}">{body}</g>'
+
+        output, run, bounds = [], [], None
+        hold = round(self.capture["fps"] / 6)
+        for at, current, change, duration in changes():
+            self.stats[f"{name}_samples"] += 1
+            if run:
+                merged = (
+                    change
+                    if bounds is None
+                    else (
+                        min(bounds[0], change[0]),
+                        min(bounds[1], change[1]),
+                        max(bounds[2], change[2]),
+                        max(bounds[3], change[3]),
+                    )
+                )
+                # Split if widening the previous tiles would cost a full frame.
+                extra = (area(merged) - area(bounds)) * len(run)
+                if (
+                    len(run) >= 20
+                    or duration >= hold
+                    or extra > current.width * current.height
+                    or (area(bounds) > 120000 and area(change) < 20000)
+                ):
+                    output.append(sheet(run, at, bounds))
+                    run, bounds = [], None
+                else:
+                    bounds = merged
+            if duration >= hold:
+                output.append(sheet([(at, current)], at + duration, None))
+            else:
+                run.append((at, current))
+        if run:
+            output.append(sheet(run, self.count, bounds))
+        self.stats[f"{name}_sheets"] = len(output)
+        return "".join(output)
+
+    def build(self, directory):
         self.resources()
-        host, guest, stage = (self.layer(name) for name in ("host", "guest", "stage"))
+        host, guest = (self.panel(name, directory) for name in ("host", "guest"))
+        stage = self.layer("stage")
         css = "".join(
             f".{name}{{animation:{name} {num(self.duration)}s linear infinite}}@keyframes {name}{{{body}}}"
             for body, name in self.styles.items()
@@ -441,22 +630,8 @@ def main():
             check=True,
         )
     capture = json.loads((args.frames / "scenes.json").read_text())
-    # Reuse each native screen across the device motion samples.
-    images = {}
-    for index, frame in enumerate(capture["frames"]):
-        for side in ("host", "guest"):
-            # Use the settled shelf for the poster and the opening hold.
-            name = capture["frames"][max(index, min(20, len(capture["frames"]) - 1))][side]
-            if isinstance(name, str):
-                if name not in images:
-                    data = (args.frames / Path(name).name).read_bytes()
-                    images[name] = len(capture["definitions"])
-                    capture["definitions"].append(
-                        {"kind": "panel", "png": base64.b64encode(data).decode("ascii")}
-                    )
-                frame[side] = [{"tag": "use", "ref": images[name]}]
     svg = Svg(capture)
-    document = svg.build()
+    document = svg.build(args.frames)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.output.with_suffix(".part.svg")
     temporary.write_text(document)

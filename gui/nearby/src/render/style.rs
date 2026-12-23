@@ -90,9 +90,6 @@ impl Metrics {
     pub fn header_height(self) -> i32 {
         self.sized(40, 44, 52)
     }
-    pub fn logo_size(self) -> i32 {
-        self.sized(28, 30, 36)
-    }
     pub fn keycap_size(self) -> i32 {
         i32::from(self.small) + 6
     }

@@ -3,7 +3,6 @@ use super::scene::{Frame, Pose};
 
 pub const FPS: u32 = 25;
 pub const SECONDS: f32 = 26.0;
-pub const FRAMES: u32 = FPS * SECONDS as u32;
 
 pub struct Screen {
     pub view: View,

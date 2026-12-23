@@ -10,13 +10,16 @@ use super::selection::FocusTarget;
 use super::widgets::hold_badge;
 use super::{
     Section,
-    pixel::{self, Scenery, art},
+    pixel::{self, art},
     rows::Row,
     state::DisplayState,
     style::*,
     widgets::{caption, shadow, text_block},
 };
-use super::{deferred::Pane, vista::landscape};
+use super::{
+    deferred::Pane,
+    vista::{landscape, shoreline},
+};
 use crate::render::motion::timing::SNAPPY;
 use mirui::anim::Spring;
 use mirui::prelude::*;
@@ -231,10 +234,9 @@ pub(super) fn rooms(state: model!(DisplayState), metrics: Metrics) -> Entity {
     let initial_beacon = state.rooms().is_empty();
     let slots = Signal::new(super::state::ROOM_WINDOW);
     let measured_slots = slots.clone();
+    let capacity = slots.clone();
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, container: true, clip_children: true) [
-            Scenery::Ridge,
-        ] {
+        Column (grow: 1.0, min_width: 0, min_height: 0, container: true, clip_children: true) {
             Column (
                 position: Position::Absolute,
                 top: 0,
@@ -299,7 +301,14 @@ pub(super) fn rooms(state: model!(DisplayState), metrics: Metrics) -> Entity {
                 discovery::Layer::Results,
             ] {
                 View (height: discovery::HEADER_HEIGHT, shrink: 0.0)
-                Row (grow: 1.0, min_height: 0, column_gap: metrics.gap) {
+                Row (grow: 1.0, min_height: 0, column_gap: metrics.gap, container: true) {
+                    walk ${
+                        (!state.room_art() && !state.rooms().is_empty()
+                            && state.rooms().len() * 2 <= capacity.get())
+                            .then_some(())
+                    } with _bank {
+                        shoreline ()
+                    }
                     Column (grow: 3.0, min_width: 0, min_height: 0, row_gap: metrics.gap) [
                         Section::FocusList,
                     ] {
@@ -407,9 +416,7 @@ pub(super) fn games(state: model!(DisplayState), metrics: Metrics, platforms: bo
                 grow: 1.0,
                 min_height: 0,
                 column_gap: if platforms { metrics.gap * 2 } else { metrics.gap }
-            ) [
-                Scenery::Ridge,
-            ] {
+            ) {
                 Column (grow: if platforms { 38.0 } else { 59.0 }, min_width: 0, min_height: 0) {
                     listing (state, metrics, platforms)
                 }

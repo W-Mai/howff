@@ -3608,6 +3608,11 @@ fn focus_damage_stays_disjoint_and_avoids_unchanged_interiors() {
     for page in [Page::Choice, Page::Rooms] {
         let mut app = app([640, 480]);
         let _scene = draw(&mut app, &view(page)).unwrap();
+        // Settle the initial image bindings before measuring focus-only damage.
+        app.render_dirty().unwrap();
+        app.render_dirty().unwrap();
+        let idle = &app.world.resource::<LastDirtyRegions>().unwrap().0;
+        assert!(idle.rects.is_empty(), "{page:?}: {:?}", idle.rects);
         let mut target = focus_rect(&app).unwrap();
         target[usize::from(page == Page::Rooms)] += 1;
         offset_focus(&mut app, usize::from(page == Page::Rooms));
@@ -6632,6 +6637,29 @@ fn retained_reading_scroll_updates_pixels_without_a_geometry_subscriber() {
     );
 }
 
+fn header_marks(app: &TestApp, header: Entity) -> Vec<Entity> {
+    use mirui::ui::{
+        Parent,
+        widgets::{Image, image::ImageSource},
+    };
+    app.world
+        .query::<Image>()
+        .iter()
+        .filter_map(|(entity, image)| {
+            let ImageSource::Texture(token) = &image.src else {
+                return None;
+            };
+            if token.as_ref() != branding::RUNNER {
+                return None;
+            }
+            let in_header = selection::contains(header, entity, |node| {
+                app.world.get::<Parent>(node).map(|parent| parent.0)
+            });
+            (in_header && visible_in_tree(&app.world, entity)).then_some(entity)
+        })
+        .collect()
+}
+
 #[test]
 fn product_header_keeps_identity_and_context_inside_its_bounds() {
     use mirui::ui::Parent;
@@ -6680,26 +6708,17 @@ fn product_header_keeps_identity_and_context_inside_its_bounds() {
                     page == Page::Choice
                 );
             }
-            assert_eq!(
-                labels
-                    .iter()
-                    .filter(|(_, text)| text.as_str() == howff_menu::brand::NAME)
-                    .count(),
-                1
-            );
+            let marks = header_marks(&app, header);
+            assert_eq!(marks.len(), 1);
             assert!(labels.iter().all(|(_, text)| !text.starts_with("步骤")));
-            let name = labels
-                .iter()
-                .find(|(_, text)| text == howff_menu::brand::NAME)
-                .unwrap()
-                .0;
-            let name_rect = app.world.get::<ComputedRect>(name).unwrap().0;
+            let mark = app.world.get::<ComputedRect>(marks[0]).unwrap().0;
+            assert!(mark.y >= bounds.y && mark.y + mark.h <= bounds.y + bounds.h);
             for (entity, text) in &labels {
-                if !text.is_empty() && text != howff_menu::brand::NAME {
+                if !text.is_empty() {
                     let context = app.world.get::<ComputedRect>(*entity).unwrap().0;
                     assert!(
-                        context.x >= name_rect.x + name_rect.w,
-                        "{size:?} {page:?}: context overlaps the wordmark"
+                        context.x >= mark.x + mark.w,
+                        "{size:?} {page:?}: context overlaps the runner"
                     );
                 }
             }
@@ -6770,7 +6789,7 @@ fn embedded_room_headers_follow_the_object_without_repeating_the_product_name() 
                 .map(|(_, text)| text.resolve(None).to_string())
                 .collect::<Vec<_>>();
             assert!(scene.room.embedded());
-            assert!(!texts.iter().any(|text| text == howff_menu::brand::NAME));
+            assert!(header_marks(&app, header).is_empty());
             assert!(texts.iter().any(|text| text
                 == if page == Page::Choice {
                     "魂斗罗"
@@ -8695,8 +8714,15 @@ fn direct_network_keeps_its_shared_room_stage_through_pairing() {
                 .0;
             assert!(matches!(
                 app.world.get::<pixel::Scenery>(stage),
-                Some(pixel::Scenery::Landscape)
+                Some(pixel::Scenery::Pier)
             ));
+            let landscape = app
+                .world
+                .query::<vista::Panorama>()
+                .iter()
+                .find(|(_, view)| matches!(view, vista::Panorama::Room))
+                .expect("The session opens on the shared panorama")
+                .0;
             for (step, &phase) in phases.iter().enumerate() {
                 current.phase = phase;
                 current.connected = phase == Phase::NetworkConnected;
@@ -8709,6 +8735,10 @@ fn direct_network_keeps_its_shared_room_stage_through_pairing() {
                 }
                 update(&mut scene, &current).unwrap();
                 paint_at(&mut app, &scene, 760 + step as u64 * 400);
+                assert_eq!(
+                    app.world.get::<vista::Panorama>(landscape),
+                    Some(&vista::Panorama::Room)
+                );
                 assert_eq!(
                     app.world
                         .query::<pixel::SessionSprite>()

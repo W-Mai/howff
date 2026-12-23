@@ -63,7 +63,6 @@ struct Handheld {
     scene: render::Scene,
     view: model::View,
     holding_x: bool,
-    changed_at: u64,
     press: u8,
 }
 
@@ -94,7 +93,6 @@ impl Handheld {
             scene,
             view,
             holding_x: false,
-            changed_at: 0,
             press: 0,
         })
     }
@@ -110,7 +108,6 @@ impl Handheld {
             self.holding_x = shot.holding_x;
         }
         if self.view != shot.view {
-            self.changed_at = now;
             render::update(&mut self.scene, &shot.view)?;
             self.view = shot.view.clone();
         }
@@ -151,11 +148,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = args
         .first()
         .ok_or("Usage: dual_demo OUTPUT_DIRECTORY [FRAME_LIMIT] [START_FRAME] [--scene]")?;
+    let fps = if vector { 30 } else { story::FPS };
+    let frames = fps * story::SECONDS as u32;
     let limit = args
         .get(1)
         .map(|s| s.parse::<u32>())
         .transpose()?
-        .unwrap_or(story::FRAMES);
+        .unwrap_or(frames);
     let start = args
         .get(2)
         .map(|s| s.parse::<u32>())
@@ -182,22 +181,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut exporter = vector_capture::Export::default();
     let mut vector_frames = Vec::new();
     let mut panels = [String::new(), String::new()];
-    for index in 0..(start.saturating_add(limit)).min(story::FRAMES) {
-        let now = u64::from(index) * 1000 / u64::from(story::FPS);
+    for index in 0..(start.saturating_add(limit)).min(frames) {
+        let now = u64::from(index) * 1000 / u64::from(fps);
         TIME.with(|clock| clock.set(now * 1_000_000));
         let shot = story::at(now as f32 / 1000.0);
         for (side, screen) in screens.iter_mut().enumerate() {
             let texture = screen.frame(&shot.screens[side], now)?;
-            // Sample textured screens independently from the full-rate vector stage.
-            let elapsed = now - screen.changed_at;
-            let moving = screen.holding_x
-                || (screen.changed_at > 0 && matches!(elapsed, 80 | 200 | 400 | 640));
-            if vector
-                && index >= start
-                && (index == start
-                    || index == 20
-                    || moving && (!screen.holding_x || index.is_multiple_of(4)))
-            {
+            if vector && index >= start {
                 panels[side] = format!("panel-{side}-{index:04}.png");
                 write_png(&Path::new(output).join(&panels[side]), &texture)?;
             }
@@ -209,19 +199,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         state.present(shot.frame);
         stage.tick();
-        let texture = capture(&mut stage)?;
         if index >= start {
-            write_png(&Path::new(output).join(format!("{index:04}.png")), &texture)?;
             if vector {
                 vector_frames.push(serde_json::json!({
                     "host": panels[0],
                     "guest": panels[1],
                     "stage": exporter.capture(&stage, true)?,
                 }));
+            } else {
+                let texture = capture(&mut stage)?;
+                write_png(&Path::new(output).join(format!("{index:04}.png")), &texture)?;
             }
         }
-        if index % story::FPS == 0 {
-            println!("Frame {index}/{}", story::FRAMES);
+        if index.is_multiple_of(fps) {
+            println!("Frame {index}/{frames}");
         }
     }
     std::fs::write(
@@ -229,8 +220,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_vec_pretty(&serde_json::json!({
             "width": scene::WIDTH,
             "height": scene::HEIGHT,
-            "fps": story::FPS,
-            "frames": limit.min(story::FRAMES.saturating_sub(start)),
+            "fps": fps,
+            "frames": limit.min(frames.saturating_sub(start)),
             "start": start,
         }))?,
     )?;
@@ -238,7 +229,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_writer(
             BufWriter::new(File::create(Path::new(output).join("scenes.json"))?),
             &serde_json::json!({
-                "width":scene::WIDTH, "height":scene::HEIGHT, "fps":story::FPS,
+                "width":scene::WIDTH, "height":scene::HEIGHT, "fps":fps,
                 "frames":vector_frames, "definitions":exporter.definitions,
             }),
         )?;

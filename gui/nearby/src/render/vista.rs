@@ -2,7 +2,7 @@ mod details;
 use super::shelf::Shelf;
 use crate::{settings::Settings, theme::Palette};
 use details::{Accent, Detail};
-pub(super) use details::{Atmosphere, scenic_detail};
+pub(super) use details::{Atmosphere, LIGHT, scenic_detail, shoreline_details};
 use mirui::{
     core::resource::{
         FormatMatch, LoadContext, LoadError, LoadInput, Loader, ProbeLoader, ResourceManager,
@@ -229,6 +229,142 @@ pub(super) fn horizon(settings: model!(Settings), deck: model!(super::deck::Deck
                 height: Dimension::percent(14)
             )
             View (grow: 1.0, bg_color: super::style::BACKGROUND)
+        }
+    }
+}
+
+// The two cards share one horizon. Keep a narrow gap between their crops
+// so the sun, its reflection and the hill line stay in register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[component]
+pub(super) enum Panorama {
+    West,
+    East,
+    Room,
+}
+
+impl Panorama {
+    pub(super) fn card(index: usize) -> Self {
+        if index == 0 { Self::West } else { Self::East }
+    }
+}
+
+#[compose]
+fn plane_image(settings: model!(Settings), key: &'static str, top: i32, height: i32) -> Entity {
+    ui! {
+        Image (
+            position: Position::Absolute,
+            top: Dimension::percent(top),
+            left: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(height),
+            src: ${ token(settings.palette(), key) }
+        )
+    }
+}
+
+#[compose]
+pub(super) fn lakeside(view: Panorama) -> Entity {
+    // Retained launcher pages have independent displays but share one palette.
+    let settings = res!(super::state::DisplayRuntime).with(|runtime| runtime.state.settings());
+    let sky = settings.clone();
+    let (left, width) = match view {
+        Panorama::West => (0, 204),
+        Panorama::East => (-104, 204),
+        Panorama::Room => (0, 100),
+    };
+    ui! {
+        View (
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(100),
+            container: true,
+            clip_children: true,
+            bg_color: super::style::SKY
+        ) [
+            view,
+            mirui::ui::IgnoreHitTest,
+        ] {
+            // The shelf keeps an empty band behind the cartridges. Crop that
+            // band out here to leave space for the shoreline and the actors.
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: Dimension::percent(left),
+                width: Dimension::percent(width),
+                height: Dimension::percent(100)
+            ) {
+                // Reflection gaps show sky, not the solid part of the ridge.
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::percent(100),
+                    height: Dimension::percent(41),
+                    clip_children: true
+                ) {
+                    Image (
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::percent(100),
+                        height: @(width as w, height as h) { (w * i32::from(HEIGHT) / i32::from(WIDTH)).max(h * 2) },
+                        src: ${ token(sky.palette(), SKY.key) }
+                    )
+                    plane_image (settings.clone(), RIDGE.key, 14, 315)
+                }
+                View (
+                    position: Position::Absolute,
+                    top: Dimension::percent(40),
+                    left: 0,
+                    width: Dimension::percent(100),
+                    height: Dimension::percent(30),
+                    clip_children: true
+                ) {
+                    plane_image (settings.clone(), SKY.key, -133, 367)
+                    plane_image (settings.clone(), RIDGE.key, -210, 310)
+                }
+                plane_image (settings.clone(), BANK.key, 48, 52)
+            }
+            Image (
+                position: Position::Absolute,
+                left: 0,
+                width: Dimension::percent(100),
+                top: @(height as h) { (h * 65 / 100).min(h - Fixed::from_int(64)).max(Fixed::ZERO) },
+                height: @(height as h) { (h * 35 / 100).max(Fixed::from_int(64)).min(h) },
+                src: ${ token(settings.palette(), "horizon") }
+            )
+        }
+    }
+}
+
+// Keep the list viewport unchanged. Only vacant rows can expose the bank.
+#[compose]
+pub(super) fn shoreline() -> Entity {
+    let settings = res!(super::state::DisplayRuntime).with(|runtime| runtime.state.settings());
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: Dimension::percent(58),
+            left: 0,
+            width: Dimension::percent(100),
+            height: Dimension::percent(42),
+            clip_children: true
+        ) [
+            mirui::ui::IgnoreHitTest,
+        ] {
+            lakeside (Panorama::Room)
+            Image (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::percent(100),
+                height: Dimension::percent(86),
+                transform: Transform::rotate_deg(180.into()),
+                src: ${ token(settings.palette(), "horizon") }
+            )
         }
     }
 }

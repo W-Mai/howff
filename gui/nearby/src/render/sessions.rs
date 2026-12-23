@@ -4,7 +4,7 @@ use super::pixel::Stage::Session;
 use super::selection::FocusTarget;
 use super::{
     Section, StaticCache,
-    pixel::{self, art},
+    pixel::{art, session_stage},
     state::{DisplayState, TextField},
     style::*,
     widgets::{caption, control_key, guidance, label, live_label, paragraph, shadow, text_block},
@@ -118,12 +118,9 @@ fn player_cards(
 ) -> Entity {
     ui! {
         Column (grow: 1.0, min_height: 0, min_width: 0, row_gap: metrics.gap) {
-            View (grow: 1.0, min_height: 0, min_width: 0, container: true, clip_children: true) [
-                pixel::Scenery::Landscape,
-                pixel::SessionSprite {
-                    state: state.clone(),
-                },
-            ]
+            View (grow: 1.0, min_height: 0, min_width: 0, container: true, clip_children: true) {
+                session_stage (state)
+            }
             if network {
                 if ${ !state.network_connected() } {
                     player_seats (state, metrics, host, true)

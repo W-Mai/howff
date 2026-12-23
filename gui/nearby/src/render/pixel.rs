@@ -4,6 +4,7 @@ use super::{
     motion::{self, Frame, anchors, timing},
     state::DisplayState,
     style::*,
+    vista::{Panorama, lakeside, shoreline_details},
 };
 use crate::{
     model::{Page, Phase},
@@ -16,10 +17,6 @@ use mirui::ui::theme::{Theme, ThemedColor};
 use mirui::ui::view::PaintCtx;
 
 // Local pixel outlines, positioned from each artwork's ground anchor.
-static TREE_CANOPY: Path = path!(
-    M 4 0 H 6 V 2 H 7 V 4 H 8 V 6 H 9 V 8 H 10 V 10
-    H 0 V 8 H 1 V 6 H 2 V 4 H 3 V 2 H 4 Z
-);
 static TENT_SHELL: Path = path!(
     M 7 0 H 9 V 1 H 10 V 2 H 11 V 3 H 12 V 4
     H 13 V 5 H 14 V 6 H 15 V 7 H 16 V 8 H 0
@@ -148,11 +145,7 @@ pub(super) fn trim(component: component!(), paint: paint!(), theme: res!(Theme))
 #[component]
 pub(super) enum Scenery {
     Logo,
-    Map,
-    Margins,
-
-    Landscape,
-    Ridge,
+    Pier,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -228,20 +221,6 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
         true
     }
 
-    fn tree(&mut self, x: i32, y: i32, scale: i32, color: impl Into<ThemedColor> + Copy) {
-        self.fill(x - scale, y - 3 * scale, 2 * scale, 3 * scale, DEEP);
-        if !self.contour(&TREE_CANOPY, x - 5 * scale, y - 12 * scale, scale, color) {
-            for row in 0..5 {
-                self.fill(
-                    x - (row + 1) * scale,
-                    y - (12 - row * 2) * scale,
-                    (row * 2 + 2) * scale,
-                    2 * scale,
-                    color,
-                );
-            }
-        }
-    }
     fn tent(&mut self, x: i32, y: i32, scale: i32) {
         if !self.contour(&TENT_SHELL, x - 8 * scale, y - 8 * scale, scale, CLAY) {
             for row in 0..8 {
@@ -268,25 +247,6 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
         self.fill(x, y - 4 * scale, 3 * scale, 4 * scale, DEEP);
         self.fill(x - 9 * scale, y, 18 * scale, scale, DEEP);
     }
-    fn mountain(
-        &mut self,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-        color: impl Into<ThemedColor> + Copy,
-    ) {
-        for row in (0..height).step_by(4) {
-            let span = (width * (row + 4).min(height) / height).min(self.width);
-            self.fill(
-                (x - span / 2).clamp(0, self.width - span),
-                y - height + row,
-                span,
-                4.min(height - row),
-                color,
-            );
-        }
-    }
     fn scenery(&mut self, kind: Scenery) {
         let (w, h) = (self.width, self.height);
         match kind {
@@ -295,21 +255,21 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
                 self.tent(w / 2, h / 2 + 6 * scale, scale);
             }
 
-            Scenery::Map | Scenery::Margins | Scenery::Ridge => {}
-            Scenery::Landscape => {
+            Scenery::Pier => {
+                // A timber pier beneath the active objects. The two lit
+                // posts mark the edges without competing with the link.
                 let floor = h - 10;
-                self.fill(0, 0, w, floor, SKY);
-                self.mountain(w / 3, floor, w * 2 / 3, (floor - 4).min(60), PANEL);
-                self.mountain(w * 3 / 4, floor, w / 2, (floor - 4).min(44), HILL);
-                self.tree(20, floor, 2, ACCENT);
-                self.tree(w - 20, floor, 2, ACCENT);
-                self.tree(w - 38, floor, 1, HILL);
-                self.fill(0, floor, w, 4, HILL);
+                self.fill(0, floor, w, 10, BACKGROUND);
+                self.fill(0, floor, w, 2, HILL);
+                self.fill(0, floor + 2, w, 2, DIVIDER);
                 for x in (10..w - 6).step_by(32) {
                     self.fill(x, floor + 6, 6, 2, DIVIDER);
                 }
-                self.fill(20, 14, 32, 3, BACKGROUND);
-                self.fill(28, 11, 16, 3, BACKGROUND);
+                for x in [9, w - 13] {
+                    self.fill(x, floor - 9, 4, 9, DEEP);
+                    self.fill(x - 1, floor - 12, 6, 3, WARNING);
+                    self.fill(x, floor - 12, 2, 2, super::vista::LIGHT);
+                }
             }
         }
     }
@@ -410,12 +370,16 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
         }
     }
     fn flag(&mut self, x: i32, y: i32, age: u16) {
-        let h = (56.0 * timing::progress(age, timing::FLAG_RISE_MS)).round() as i32;
-        self.fill(x, y - h, 3, h, FOREGROUND);
-        if h > 22 {
-            self.fill(x + 3, y - h, 29, 17, ACCENT);
-            self.fill(x + 27, y - h + 13, 8, 4, PANEL);
-        }
+        let flutter = match age / 80 {
+            0 | 4 => 2,
+            1 | 3 => -2,
+            _ => 0,
+        };
+        self.fill(x, y - 56, 3, 56, FOREGROUND);
+        self.fill(x + 3, y - 56, 16, 17, ACCENT);
+        self.fill(x + 19, y - 56 + flutter, 13, 17, ACCENT);
+        self.fill(x + 9, y - 52, 3, 9, ON_ACCENT);
+        self.fill(x + 6, y - 49, 9, 3, ON_ACCENT);
         self.fill(x - 8, y, 19, 4, DIVIDER);
     }
     fn campfire(&mut self, x: i32, y: i32, wave: Option<u16>) {
@@ -541,9 +505,17 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
             frame.phase,
             HostReady | WaitingStart | NetworkConnected | Starting
         );
-        self.fill(mid - 18, y + 3, 36, 32, DIVIDER);
-        self.fill(mid - 18, y, 36, 32, if latched { ACCENT } else { SHELL });
-        self.contour(glyph, mid - 16, y, 2, color);
+        let scale = if self.height < 80 { 1 } else { 2 };
+        let x = mid - 9 * scale;
+        self.fill(x, y + scale + 1, 18 * scale, 16 * scale, DIVIDER);
+        self.fill(
+            x,
+            y,
+            18 * scale,
+            16 * scale,
+            if latched { ACCENT } else { SHELL },
+        );
+        self.contour(glyph, mid - 8 * scale, y, scale, color);
     }
 
     fn room_link(&mut self, ends: [i32; 2], y: i32, hops: [i32; 2], frame: Frame) {
@@ -714,8 +686,9 @@ impl<F: FnMut(DrawCommand<'_>)> Painter<'_, F> {
             self.network_link(floor - 12, frame);
         } else {
             self.room_link([left, right], floor - 12, hops, frame);
-            if self.unit == 1 && w >= 200 && h >= 80 {
-                self.room_emblem((left + right) / 2, (floor - 54).max(8), frame);
+            if self.unit == 1 && w >= 200 {
+                let above = if h >= 80 { 54 } else { 36 };
+                self.room_emblem((left + right) / 2, (floor - above).max(8), frame);
             }
         }
         let doorway = position(anchors::GUEST_GATE);
@@ -811,6 +784,18 @@ pub(super) fn choice_sprite(
     theme: res!(Theme),
 ) {
     let rect = paint.rect();
+    let frame = state.choice_motion();
+    let age = if frame.selected == Some(component.index) {
+        frame.selection
+    } else {
+        timing::SETTLED_MS
+    };
+    shoreline_details(
+        paint,
+        crate::theme::Palette::parse(theme.id().as_str()).unwrap_or_default(),
+        Panorama::card(component.index),
+        age,
+    );
     draw(
         Kind::Choice {
             index: component.index,
@@ -818,7 +803,7 @@ pub(super) fn choice_sprite(
         },
         rect.w.to_int(),
         rect.h.to_int(),
-        state.choice_motion(),
+        frame,
         &theme,
         |command| {
             draw_in_view(paint, command);
@@ -855,6 +840,12 @@ pub(super) fn session_sprite(
 ) {
     let rect = paint.rect();
     let frame = state.session_motion();
+    shoreline_details(
+        paint,
+        crate::theme::Palette::parse(theme.id().as_str()).unwrap_or_default(),
+        Panorama::Room,
+        frame.phase_age,
+    );
     draw(
         Kind::Session,
         rect.w.to_int(),
@@ -1077,8 +1068,7 @@ fn draw_scenery(
     }
     let (mw, mh) = match kind {
         Scenery::Logo => (48, 48),
-        Scenery::Landscape | Scenery::Ridge => (112, 40),
-        _ => (32, 16),
+        Scenery::Pier => (112, 40),
     };
     let unit = ((mw + width - 1) / width)
         .max((mh + height - 1) / height)
@@ -1136,18 +1126,23 @@ fn draw(
             if mode && index == 1 {
                 p.fill(w / 2 - 26, y - 45 + jump, 52, 30, FOREGROUND);
                 p.fill(w / 2 - 20, y - 39 + jump, 40, 18, BACKGROUND);
+                // A lit cartridge and the neighboring spines on the tiny screen.
+                for dx in [-15, -9, 11] {
+                    p.fill(w / 2 + dx, y - 34 + jump, 4, 9, SECONDARY);
+                }
+                p.fill(w / 2 - 3, y - 36 + jump, 12, 11, ACCENT);
+                p.fill(w / 2, y - 34 + jump, 6, 4, ON_ACCENT);
                 p.fill(w / 2 - 16, y - 14 + jump, 4, 10, ACCENT);
                 p.fill(w / 2 - 19, y - 11 + jump, 10, 4, ACCENT);
                 p.fill(w / 2 + 12, y - 11 + jump, 5, 5, ACCENT);
             } else if index == 0 && !mode {
                 p.tent(w / 2 - 12, y + jump, 2);
-                p.flag(w / 2 + 20, y + jump, timing::SETTLED_MS)
+                p.flag(w / 2 + 20, y + jump, age)
             } else {
-                p.beacon(
-                    w / 2,
-                    y - 12 + jump,
-                    (age < timing::CHOICE_WAVE_MS).then_some(age),
-                );
+                let mast = y - 12 + jump;
+                p.fill(w / 2 - 2, mast, 4, 10, FOREGROUND);
+                p.fill(w / 2 - 15, mast + 9, 30, 3, FOREGROUND);
+                p.beacon(w / 2, mast, (age < timing::CHOICE_WAVE_MS).then_some(age));
             }
             p.dust(w / 2, y, age);
         }
@@ -1220,12 +1215,22 @@ pub(super) enum Stage {
 }
 
 #[compose]
+pub(super) fn session_stage(state: model!(DisplayState)) -> Entity {
+    ui! {
+        View (grow: 1.0, min_height: 0, width: Dimension::percent(100), clip_children: true) {
+            lakeside (Panorama::Room)
+            View (grow: 1.0, min_height: 0, width: Dimension::percent(100)) [
+                Scenery::Pier,
+                SessionSprite {
+                    state: state.clone(),
+                },
+            ]
+        }
+    }
+}
+
+#[compose]
 pub(super) fn art(state: model!(DisplayState), kind: Stage, height: i32) -> Entity {
-    let scenery = if matches!(kind, Stage::Session) {
-        Scenery::Landscape
-    } else {
-        Scenery::Map
-    };
     ui! {
         View (
             height: height,
@@ -1234,7 +1239,6 @@ pub(super) fn art(state: model!(DisplayState), kind: Stage, height: i32) -> Enti
             width: Dimension::percent(100),
             clip_children: true
         ) [
-            scenery,
             super::deck::ActorAnchor(kind),
         ] {
             match kind {
@@ -1253,31 +1257,10 @@ pub(super) fn art(state: model!(DisplayState), kind: Stage, height: i32) -> Enti
                     ]
                 }
                 Stage::Session => {
-                    View (grow: 1.0, width: Dimension::percent(100)) [
-                        SessionSprite {
-                            state: state.clone(),
-                        },
-                    ]
+                    session_stage (state)
                 }
             }
         }
-    }
-}
-
-#[compose]
-pub(super) fn backdrop(kind: Scenery) -> Entity {
-    ui! {
-        View (
-            position: Position::Absolute,
-            left: 0,
-            top: 0,
-            width: Dimension::percent(100),
-            height: Dimension::percent(100)
-        ) [
-            kind,
-            super::cache::GpuLayerCache,
-            mirui::ui::IgnoreHitTest,
-        ]
     }
 }
 
@@ -1400,13 +1383,7 @@ mod tests {
                     Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
                 );
             }
-            for kind in [
-                Scenery::Logo,
-                Scenery::Map,
-                Scenery::Margins,
-                Scenery::Landscape,
-                Scenery::Ridge,
-            ] {
+            for kind in [Scenery::Logo, Scenery::Pier] {
                 for (width, height) in [
                     (1, 1),
                     (30, 26),

@@ -367,6 +367,7 @@ pub(super) fn install_images<B: Surface, F: RendererFactory<B>>(app: &mut App<B,
         ImageResourcesPlugin::empty()
             .with_values_budget(MaxSize::Bytes(TEXTURE_BUDGET))
             .with_loader(|images| {
+                super::branding::register(images);
                 super::vista::register(images);
                 images.set_fallback(
                     Texture::owned(1, 1, ColorFormat::RGBA8888).expect("artwork fallback"),

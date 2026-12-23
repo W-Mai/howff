@@ -44,7 +44,6 @@ pub(crate) mod timing {
     pub const FOCUS_PULSE_MS: u16 = 240;
     pub const PRESS_MS: u16 = 120;
     pub const PRESS_FADE_MS: u16 = 180;
-    pub const FLAG_RISE_MS: u16 = 240;
     pub const WALK_FRAME_MS: u16 = 90;
     pub const WAVE_MS: u16 = 1200;
     pub const WAVE_STEP_MS: u16 = 32;

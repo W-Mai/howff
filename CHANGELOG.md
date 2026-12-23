@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-23
+
+- Keep the circular runner avatar in place when opening the game library.
+- Share themed mountain and lake scenery across room selection, discovery, pairing and network recovery. Keep connection symbols visible on compact screens.
+- Refresh the README screenshots and smooth the handheld animation in the dual-device demo.
+
 ## [0.20.0] - 2026-12-23
 
 - Switch between a grid and a cartridge rack in Settings. Preserve the selected game and layout across visits.

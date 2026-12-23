@@ -1,4 +1,5 @@
-use super::{Palette, Settings, Shelf};
+use super::{Palette, Panorama, Settings, Shelf};
+use mirui::ui::view::PaintCtx;
 use mirui::{
     prelude::*,
     render::{command::DrawCommand, raster::FillRule, scene::Paint},
@@ -43,7 +44,7 @@ pub(super) struct Detail {
     pub accent: Accent,
 }
 
-const LIGHT: Color = Color::rgb(255, 232, 164);
+pub(in crate::render) const LIGHT: Color = Color::rgb(255, 232, 164);
 const EMBER: Color = Color::rgb(255, 119, 63);
 const FOAM: Color = Color::rgb(255, 250, 220);
 const INK: Color = Color::rgb(39, 31, 48);
@@ -57,8 +58,84 @@ pub(crate) fn scenic_detail(
     settings: model!(component.settings, watch(palette)),
     paint: paint!(),
 ) {
+    draw_accent(
+        paint,
+        paint.rect(),
+        detail.accent,
+        settings.palette,
+        grid.atmosphere,
+    );
+}
+
+// Room and card accents ride the existing interaction clock. No idle timer
+// or independent model subscriptions are required for the shoreline.
+pub(crate) fn shoreline_details(
+    paint: &mut PaintCtx<'_>,
+    palette: Palette,
+    view: Panorama,
+    age: u16,
+) {
     let rect = paint.rect();
-    let (w, h) = match detail.accent {
+    if rect.h < Fixed::from_int(102) || rect.w < Fixed::from_int(152) {
+        return;
+    }
+    let frame = age.min(super::super::motion::timing::SETTLED_MS) * 16
+        / super::super::motion::timing::SETTLED_MS;
+    let beat = (frame < 16).then_some(frame as u8);
+    let motion = Atmosphere {
+        travel: beat,
+        glint: beat,
+    };
+    let mut place = |kind, x: i32, y: i32, width: i32| {
+        let w = Fixed::from_int(width).min(rect.w / 3);
+        let h = match kind {
+            Accent::Sky => w * 44 / 144,
+            _ => w * 26 / 72,
+        };
+        let area = Rect::new(
+            rect.x + rect.w * x / 100 - w / 2,
+            rect.y + rect.h * y / 100 - h / 2,
+            w,
+            h,
+        );
+        draw_accent(paint, area, kind, palette, motion);
+    };
+    if view != Panorama::East {
+        place(
+            Accent::Sky,
+            if view == Panorama::Room { 29 } else { 52 },
+            12,
+            118,
+        );
+        if view == Panorama::Room || rect.h >= Fixed::from_int(174) {
+            place(
+                Accent::Lake,
+                if view == Panorama::Room { 36 } else { 69 },
+                48,
+                52,
+            );
+        }
+    }
+    if rect.h >= Fixed::from_int(140) {
+        match view {
+            Panorama::West => place(Accent::Lookout, 18, 85, 62),
+            Panorama::East => place(Accent::Camp, 82, 85, 62),
+            Panorama::Room => {
+                place(Accent::Lookout, 10, 85, 54);
+                place(Accent::Camp, 90, 85, 54);
+            }
+        }
+    }
+}
+
+fn draw_accent(
+    paint: &mut PaintCtx<'_>,
+    rect: Rect,
+    accent: Accent,
+    palette: Palette,
+    motion: Atmosphere,
+) {
+    let (w, h) = match accent {
         Accent::Sky => (144, 44),
         _ => (72, 26),
     };
@@ -81,12 +158,11 @@ pub(crate) fn scenic_detail(
             fill_rule: FillRule::NonZero,
         });
     };
-    let motion = grid.atmosphere;
     let step = i32::from(motion.travel.or(motion.glint).unwrap_or_default()).min(15);
-    match detail.accent {
-        Accent::Sky => sky(&mut draw, settings.palette, motion),
-        Accent::Lake => boat(&mut draw, settings.palette, step),
-        Accent::Camp | Accent::Lookout => woods(&mut draw, settings.palette, step, detail.accent),
+    match accent {
+        Accent::Sky => sky(&mut draw, palette, motion),
+        Accent::Lake => boat(&mut draw, palette, step),
+        Accent::Camp | Accent::Lookout => woods(&mut draw, palette, step, accent),
     }
 }
 

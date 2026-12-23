@@ -1,7 +1,7 @@
 use super::state::PageKey;
 use super::{
     Section,
-    branding::{logo as brand_logo, wordmark as brand_wordmark},
+    branding::runner,
     cache::GpuLayerCache,
     device_status::indicators,
     state::DisplayState,
@@ -49,7 +49,7 @@ fn product_header(view: PageKey, state: model!(DisplayState), metrics: Metrics) 
             column_gap: metrics.gap + 4,
             align: AlignItems::Center
         ) {
-            brand_logo (metrics.logo_size())
+            runner ()
             if ${
                 view.library == crate::model::LibraryKind::Favorites
                     && deck.expansion() >= Fixed::HALF
@@ -66,8 +66,6 @@ fn product_header(view: PageKey, state: model!(DisplayState), metrics: Metrics) 
                 ) [
                     FONT_PAINT,
                 ]
-            } else {
-                brand_wordmark (HEADER_TEXT)
             }
             header_context (state, metrics, false)
             if ${ state.network_connected() } {

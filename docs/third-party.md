@@ -20,4 +20,4 @@
 
 GCC 源包为 `gcc-16`、版本 `16-20260315-1ubuntu1~18~ppa3`。`.dsc` 的 SHA-256 校验值用于核对原始归档和打包补丁。游戏、BIOS 和其他模拟器核心使用掌机已有的文件；Nestopia 修正版安装在工具自有目录，对应源码由记录中的精确上游归档、状态补丁和构建脚本组成。
 
-下载源归档见 [v0.20.0 Release](https://github.com/W-Mai/howff/releases/tag/v0.20.0)。发布文件的整体校验值见同页的 `SHA256SUMS`。
+下载源归档见 [v0.20.1 Release](https://github.com/W-Mai/howff/releases/tag/v0.20.1)。发布文件的整体校验值见同页的 `SHA256SUMS`。

@@ -5,7 +5,6 @@ use super::{
     chrome::{footer, header},
     library::library,
     lists::{game_rows, lobby, rooms},
-    pixel::{Scenery::Margins, backdrop},
     sessions::{leaving, room, unavailable},
     state::DisplayState,
     style::*,
@@ -42,7 +41,6 @@ pub(super) fn page(view: PageKey, state: model!(DisplayState), metrics: Metrics)
                 padding: metrics.page_padding(),
                 row_gap: metrics.gap
             ) {
-                backdrop (Margins)
                 Column (
                     grow: 1.0,
                     min_height: 0,
